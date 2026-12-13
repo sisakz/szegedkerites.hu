@@ -1,5 +1,39 @@
 import type { Fields, Row } from "../shared.ts";
 
+// Old D1 drafts predate the switch to the cloned CMS. Only reconcile a
+// matching source asset, never replace an arbitrary image by filename.
+export function overlay(
+  id: string,
+  revision: number,
+  draft: Fields & Partial<Row>,
+  current?: Row,
+): Row {
+  const row: Row = {
+    ...draft,
+    id,
+    revision,
+    published: current?.published ?? false,
+    cmsStatus: current?.cmsStatus,
+  };
+  if (current?.version && !draft.version) {
+    row.version = current.version;
+    if (draft.brand === current.brand) row.brandId = current.brandId;
+    if (
+      draft.image.replace(
+        "https://www.datocms-assets.com/146857/",
+        "https://www.datocms-assets.com/240505/",
+      ) === current.image
+    )
+      row.image = current.image;
+    row.legacyChanges = (
+      ["title", "name", "date", "brand", "fenceType", "image"] as const
+    )
+      .filter((key) => row[key] !== current[key])
+      .map((key) => (current[key] || "–") + " → " + (row[key] || "–"));
+  }
+  return row;
+}
+
 export interface PublishedSource {
   list(): Promise<Row[]>;
 }
@@ -12,13 +46,15 @@ export function drafts(db: D1Database) {
         .prepare("SELECT id, content, revision FROM reference_draft")
         .all<{ id: string; content: string; revision: number }>();
       for (const draft of results)
-        rows.set(draft.id, {
-          ...JSON.parse(draft.content),
-          id: draft.id,
-          revision: draft.revision,
-          published: rows.get(draft.id)?.published ?? false,
-          cmsStatus: rows.get(draft.id)?.cmsStatus,
-        });
+        rows.set(
+          draft.id,
+          overlay(
+            draft.id,
+            draft.revision,
+            JSON.parse(draft.content),
+            rows.get(draft.id),
+          ),
+        );
       return [...rows.values()];
     },
     async save(

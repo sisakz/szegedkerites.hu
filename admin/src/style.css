@@ -26,3 +26,18 @@
 .note {
   @apply border-l-4 border-amber-500 p-4 my-4 bg-amber-50 text-sm;
 }
+.block-text {
+  @apply p-4 min-h-44 border rounded-lg leading-relaxed break-words;
+}
+.block-text ul {
+  @apply list-disc pl-6;
+}
+.block-text p {
+  @apply min-h-6;
+}
+.block-text mark {
+  @apply bg-amber-200;
+}
+.block-text[contenteditable="false"] {
+  @apply border-0 p-0;
+}

@@ -36,4 +36,12 @@ A helyi `.dev.vars` fájlban mindkét token szükséges. A `DATO_READ_TOKEN` a t
 - A feltöltött JPG, PNG vagy WebP kép azonnal bekerül a tesztprojekt médiatárába. A mérethatár 8 MiB. A referencia mentése kapcsolja a képet a rekordhoz. A kép leválasztása vagy a referencia törlése megőrzi a médiafájlt.
 - A tesztprojekt külső szerkesztésekor a korábbi piszkozat elavulhat. Ütközésnél másold ki a változtatásokat, vesd el a helyi piszkozatot, majd az aktuális verziót szerkeszd. A régi, verzióazonosító nélküli piszkozatoknál ugyanez szükséges.
 - A márkalista az első 100 publikált márkát kezeli. A képek és a referenciák lapozottan töltődnek be. A távoli DatoCMS-művelet és a helyi D1-piszkozat törlése két külön lépés. Kapcsolati hiba után ellenőrizd a tényleges állapotot.
-- A statikus tartalmak szerkesztése, a termékkatalógus és az éles telepítés külön feladat. A helyi próba nem igazolja a Cloudflare ingyenes CPU-keretének teljesülését.
+- A termékkatalógus és az éles telepítés külön feladat. A helyi próba nem igazolja a Cloudflare ingyenes CPU-keretének teljesülését.
+
+## Weboldal tartalma
+
+Frissítéskor az admin könyvtárban futtasd a `pnpm install --frozen-lockfile` és a `pnpm db:local` parancsot. A `0002_content.sql` külön táblában tárolja a tartalmi piszkozatokat. A READ szerepkörnek a Static Content modellhez is kell olvasási jogosultság.
+
+A Weboldal tartalma fülön a meglévő blokkok magyar neve és címe alapján lehet keresni. A belső azonosító nem szerkeszthető, ezt használja a publikus oldal az egyes blokkok kiválasztásához. A szerkesztő a bekezdést, félkövér szöveget, kiemelést és felsorolást kezeli. A blokk előnézete a szerkesztett mezőket mutatja. A publikus oldal egyes szekciói csak a mezők egy részét használják.
+
+A képfeltöltés rögtön létrehoz egy médiatári elemet. A blokkhoz rendeléshez mentés is kell. A helyi piszkozat a tesztprojekt tartalmát érintetlenül hagyja. A Mentés és publikálás a 240505 projektben közzéteszi a változást. A Static Content modell Draft/Published kapcsolója a Reference modelltől független. Csak bekapcsolt állapotban van külön CMS-piszkozat és visszavonás.

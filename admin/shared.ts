@@ -14,6 +14,7 @@ export type Row = Fields & {
   version?: string;
   cmsStatus?: string;
   draftMode?: boolean;
+  legacyChanges?: string[];
 };
 export type Media = { id: string; url: string; name: string };
 export const empty: Fields = {

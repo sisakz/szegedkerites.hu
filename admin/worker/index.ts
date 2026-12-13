@@ -5,6 +5,7 @@ import { allowed } from "./access.ts";
 import { drafts } from "./references.ts";
 import { catalog, change, upload, CmsError } from "./cms.ts";
 import { parseFields } from "../shared.ts";
+import { blocks, modify } from "./content.ts";
 
 const app = new Hono<{ Bindings: Env; Variables: { editor: string } }>();
 app.onError((err, c) =>
@@ -48,6 +49,21 @@ app.use("/api/admin/*", async (c, next) => {
 });
 
 const path = "/api/admin/references";
+app.get("/api/admin/content", async (c) => c.json(await blocks(c.env)));
+app.post(
+  "/api/admin/content/:id/:action",
+  bodyLimit({ maxSize: 128 * 1024 }),
+  async (c) =>
+    c.json(
+      await modify(
+        c.env,
+        c.req.param("id"),
+        c.req.param("action"),
+        await c.req.json().catch(() => null),
+        c.get("editor"),
+      ),
+    ),
+);
 app.get(path, async (c) => {
   const data = await catalog(c.env.DATO_WRITE_TOKEN, c.env.DATO_READ_TOKEN);
   return c.json({
@@ -92,7 +108,11 @@ app.post(path + "/:id/:action", async (c) => {
   );
   const retained =
     local && !(await drafts(c.env.DB).discard(row.id, row.revision));
-  return c.json({ id: result.id, retained: !!retained });
+  return c.json({
+    id: result.id,
+    version: result.meta.current_version,
+    retained: !!retained,
+  });
 });
 app.on(["PUT", "DELETE"], path + "/:id", async (c) => {
   const id = c.req.param("id") ?? "";

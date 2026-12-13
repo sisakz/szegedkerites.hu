@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { uploadImage } from "./upload";
 import {
   Fence,
   LogOut,
@@ -14,6 +15,7 @@ import { empty, type Row, type Fields, type Media } from "../shared";
 import "./style.css";
 
 const endpoint = "/api/admin/references";
+const Content = lazy(() => import("./Content"));
 const labels: Record<keyof Fields, string> = {
   title: "Megjelenő cím",
   name: "Belső név",
@@ -59,6 +61,8 @@ async function auth(login: boolean) {
 }
 
 export function App() {
+  const [section, setSection] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [data, setData] = useState<Data>();
   const [status, setStatus] = useState("loading");
   const [message, setMessage] = useState("");
@@ -79,8 +83,10 @@ export function App() {
       );
       return;
     }
-    setData((await res.json()) as Data);
+    const refreshed = (await res.json()) as Data;
+    setData(refreshed);
     setStatus("ready");
+    return refreshed;
   }
   useEffect(() => {
     load().catch(() => setStatus("unavailable"));
@@ -178,7 +184,11 @@ export function App() {
         return;
       }
       edit(undefined);
-      setMessage(discard ? "Piszkozat elvetve." : "Piszkozat mentve.");
+      setMessage(
+        discard
+          ? "Piszkozat elvetve."
+          : "Csak a helyi piszkozatot mentettük. A DatoCMS nem változott.",
+      );
       setQuery("");
       await load();
     } catch {
@@ -191,15 +201,20 @@ export function App() {
     if (!confirm(label + " a tesztprojektben?\n" + item.title)) return;
     setBusy(true);
     try {
-      const res = await fetch(
-        endpoint + "/" + encodeURIComponent(item.id) + "/" + action,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...item, draftMode: data?.draftMode }),
-        },
-      );
+      const publishAfterSave = action === "savePublish";
+      const request = async (target: Row, operation: string) =>
+        fetch(
+          endpoint + "/" + encodeURIComponent(target.id) + "/" + operation,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...target, draftMode: data?.draftMode }),
+          },
+        );
+      const res = await request(item, publishAfterSave ? "save" : action);
       const result = (await res.json()) as {
+        id: string;
+        version: string;
         message?: string;
         retained?: boolean;
       };
@@ -214,12 +229,59 @@ export function App() {
         return;
       }
       open();
-      setMessage(
-        result.retained
-          ? "A DatoCMS mentés sikerült. Egy újabb helyi piszkozat megmaradt."
-          : "A tesztprojekt frissítve.",
-      );
-      await load();
+      const refresh = async () =>
+        (await load())?.rows.find((r) => r.id === result.id);
+      let saved = await refresh();
+      if (result.retained || saved?.revision) {
+        setMessage(
+          "A CMS-művelet után helyi piszkozat maradt. Ellenőrizd a változatokat.",
+        );
+        return;
+      }
+      if (publishAfterSave) {
+        if (!saved || !result.version || saved.version !== result.version) {
+          setMessage(
+            "A mentett verziót nem sikerült azonosítani, ezért a publikálás leállt.",
+          );
+          return;
+        }
+        if (saved.cmsStatus !== "published") {
+          const publication = await request(saved, "publish");
+          if (!publication.ok) {
+            setMessage(
+              "A DatoCMS mentés sikerült, a publikálás nem. Nyisd meg újra a CMS-piszkozatot.",
+            );
+            return;
+          }
+          saved = await refresh();
+        }
+      }
+      if (
+        publishAfterSave ||
+        action === "publish" ||
+        (action === "save" && !data?.draftMode)
+      ) {
+        setMessage(
+          saved?.cmsStatus === "published" &&
+            !saved.revision &&
+            (Object.keys(empty) as (keyof Fields)[]).every(
+              (k) => saved?.[k] === item[k].trim(),
+            )
+            ? "Publikálva a tesztprojektben."
+            : "A publikálás eredményét nem sikerült igazolni. Frissítsd a listát.",
+        );
+      } else if (action === "save")
+        setMessage("Mentve a DatoCMS-be. A publikálás külön lépés.");
+      else if (action === "unpublish")
+        setMessage(
+          saved?.cmsStatus === "draft"
+            ? "Publikálás visszavonva."
+            : "A visszavonást nem sikerült igazolni.",
+        );
+      else
+        setMessage(
+          saved ? "A törlést nem sikerült igazolni." : "Referencia törölve.",
+        );
     } catch {
       setMessage("Ellenőrizd a DatoCMS állapotát az újrapróbálás előtt.");
       scrollTo(0, 0);
@@ -234,13 +296,10 @@ export function App() {
       scrollTo(0, 0);
       return;
     }
-    const body = new FormData();
-    body.append("file", file);
     setBusy(true);
+    setMessage("Kép feltöltése folyamatban…");
     try {
-      const res = await fetch("/api/admin/images", { method: "POST", body });
-      if (!res.ok) throw new Error();
-      const image = (await res.json()) as Media;
+      const image = await uploadImage(file);
       setData({
         ...data,
         images: [image, ...data.images.filter((i) => i.id !== image.id)],
@@ -249,10 +308,8 @@ export function App() {
       setMessage(
         "A kép a tesztprojekt médiatárába került. Mentsd a referenciát a hozzárendeléshez.",
       );
-    } catch {
-      setMessage(
-        "A képfeltöltés sikertelen. Ellenőrizd a fájlt és a médiatárat.",
-      );
+    } catch (error) {
+      setMessage((error as Error).message);
     } finally {
       setBusy(false);
       scrollTo(0, 0);
@@ -294,299 +351,369 @@ export function App() {
         </div>
       </header>
       <main className="wrap py-9">
-        <p className="eyebrow">Tesztprojekt · 240505 / Referenciák</p>
-        {message && (
-          <p className="note" role="status">
-            {message}
-          </p>
-        )}
-        {row ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              save(row);
+        <p className="eyebrow">Tesztprojekt · 240505</p>
+        <nav className="my-4 flex flex-wrap gap-2">
+          <button
+            className={!section ? "primary" : ""}
+            disabled={editing}
+            onClick={() => setSection(false)}
+          >
+            Referenciamunkák
+          </button>
+          <button
+            className={section ? "primary" : ""}
+            disabled={!!row || busy}
+            onClick={() => {
+              setMessage("");
+              setSection(true);
             }}
           >
-            <fieldset disabled={busy}>
-              <h1>
-                {row.version || row.revision
-                  ? "Referencia szerkesztése"
-                  : "Új referencia"}
-              </h1>
-              <p>
-                A helyi piszkozat csak az adminban látszik.{" "}
-                {data.draftMode
-                  ? "A DatoCMS-változatot külön publikálhatod."
-                  : "A DatoCMS-be mentés azonnal publikál a tesztprojektben."}
+            Weboldal tartalma
+          </button>
+        </nav>
+        {section ? (
+          <Suspense fallback={<p>Betöltés…</p>}>
+            <Content
+              images={data.images}
+              onEdit={setEditing}
+              onUpload={(img) =>
+                setData({
+                  ...data,
+                  images: [img, ...data.images.filter((i) => i.id !== img.id)],
+                })
+              }
+            />
+          </Suspense>
+        ) : (
+          <>
+            {message && (
+              <p className="note" role="status">
+                {message}
               </p>
-              <section className="my-6 grid gap-6 rounded-xl bg-white p-6 md:grid-cols-2">
-                {row.image.startsWith("https://www.datocms-assets.com/") && (
-                  <img
-                    className="w-full rounded-lg max-h-72 object-cover md:col-span-2"
-                    src={row.image}
-                    alt={row.title}
-                  />
-                )}
-                {(["title", "name", "date"] as const).map((key) => (
-                  <label key={key} className="grid gap-2 text-sm font-medium">
-                    {labels[key]}
-                    <Input
-                      required={key === "title"}
-                      type={key === "date" ? "date" : "text"}
-                      maxLength={200}
-                      value={row[key]}
-                      onChange={(e) => edit({ ...row, [key]: e.target.value })}
-                    />
-                  </label>
-                ))}
-                <label className="grid gap-2 text-sm">
-                  Kerítéstípus
-                  <select
-                    className="rounded-md border p-2"
-                    value={row.fenceType}
-                    onChange={(e) =>
-                      edit({ ...row, fenceType: e.target.value })
-                    }
-                  >
-                    <option value="">Nincs megadva</option>
-                    {data.types.map((t) => (
-                      <option key={t}>{t}</option>
+            )}
+            {row ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  save(row);
+                }}
+              >
+                <fieldset disabled={busy}>
+                  <h1>
+                    {row.version || row.revision
+                      ? "Referencia szerkesztése"
+                      : "Új referencia"}
+                  </h1>
+                  {row.legacyChanges && (
+                    <p className="note break-words">
+                      Korábbi helyi piszkozat. Mentés előtt ellenőrizd az
+                      eltéréseket a CMS-hez képest.{" "}
+                      {row.legacyChanges.join(" · ")}
+                    </p>
+                  )}
+                  <p>
+                    A helyi piszkozat csak az adminban látszik.{" "}
+                    {data.draftMode
+                      ? "A DatoCMS-változatot külön publikálhatod."
+                      : "A DatoCMS-be mentés azonnal publikál a tesztprojektben."}
+                  </p>
+                  <section className="my-6 grid gap-6 rounded-xl bg-white p-6 md:grid-cols-2">
+                    {row.image.startsWith(
+                      "https://www.datocms-assets.com/",
+                    ) && (
+                      <img
+                        className="w-full rounded-lg max-h-72 object-cover md:col-span-2"
+                        src={row.image}
+                        alt={row.title}
+                      />
+                    )}
+                    {(["title", "name", "date"] as const).map((key) => (
+                      <label
+                        key={key}
+                        className="grid gap-2 text-sm font-medium"
+                      >
+                        {labels[key]}
+                        <Input
+                          required={key === "title"}
+                          type={key === "date" ? "date" : "text"}
+                          maxLength={200}
+                          value={row[key]}
+                          onChange={(e) =>
+                            edit({ ...row, [key]: e.target.value })
+                          }
+                        />
+                      </label>
                     ))}
-                  </select>
-                </label>
-                <label className="grid gap-2 text-sm">
-                  Márka
-                  <select
-                    className="rounded-md border p-2"
-                    value={row.brandId ?? ""}
-                    onChange={(e) =>
-                      edit({
-                        ...row,
-                        brandId: e.target.value,
-                        brand:
-                          data.brands.find((b) => b.id === e.target.value)
-                            ?.name ?? "",
+                    <label className="grid gap-2 text-sm">
+                      Kerítéstípus
+                      <select
+                        className="rounded-md border p-2"
+                        value={row.fenceType}
+                        onChange={(e) =>
+                          edit({ ...row, fenceType: e.target.value })
+                        }
+                      >
+                        <option value="">Nincs megadva</option>
+                        {data.types.map((t) => (
+                          <option key={t}>{t}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-2 text-sm">
+                      Márka
+                      <select
+                        className="rounded-md border p-2"
+                        value={row.brandId ?? ""}
+                        onChange={(e) =>
+                          edit({
+                            ...row,
+                            brandId: e.target.value,
+                            brand:
+                              data.brands.find((b) => b.id === e.target.value)
+                                ?.name ?? "",
+                          })
+                        }
+                      >
+                        <option value="">Nincs megadva</option>
+                        {data.brands.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-2 text-sm min-w-0">
+                      Feltöltés a tesztprojektbe · JPG, PNG, WebP · 8 MB
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="max-w-full"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) upload(f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    <details className="md:col-span-2">
+                      <summary className="cursor-pointer font-semibold">
+                        Képválasztás a médiatárból ({data.images.length})
+                      </summary>
+                      <Input
+                        className="my-3"
+                        aria-label="Kép keresése"
+                        placeholder="Keresés fájlnév alapján"
+                        value={mediaQuery}
+                        onChange={(e) => setMediaQuery(e.target.value)}
+                      />
+                      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-72 overflow-auto p-1">
+                        {data.images
+                          .filter((i) =>
+                            i.name
+                              .toLowerCase()
+                              .includes(mediaQuery.toLowerCase()),
+                          )
+                          .map((i) => (
+                            <button
+                              className="p-1 aria-pressed:ring-2 ring-emerald-700"
+                              key={i.id}
+                              type="button"
+                              aria-pressed={i.url === row.image}
+                              onClick={() => edit({ ...row, image: i.url })}
+                            >
+                              <img
+                                className="w-full aspect-square object-cover rounded"
+                                alt={i.name}
+                                loading="lazy"
+                                src={i.url + "?w=200&h=200&fit=crop"}
+                              />
+                            </button>
+                          ))}
+                      </div>
+                    </details>
+                    {row.image && (
+                      <button
+                        type="button"
+                        onClick={() => edit({ ...row, image: "" })}
+                      >
+                        Kép leválasztása
+                      </button>
+                    )}
+                  </section>
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      disabled={busy}
+                      type="button"
+                      onClick={() => open()}
+                    >
+                      <ArrowLeft size={16} />
+                      Mégse
+                    </button>
+                    {row.revision > 0 && (
+                      <button
+                        disabled={busy}
+                        type="button"
+                        onClick={() => save(row, true)}
+                      >
+                        Piszkozat elvetése
+                      </button>
+                    )}
+                    <button disabled={busy} className="ml-auto">
+                      Helyi piszkozat mentése
+                    </button>
+                    <button
+                      type="button"
+                      className={data.draftMode ? "" : "primary"}
+                      onClick={() => {
+                        if (!row.title.trim()) {
+                          setMessage("Adj meg címet.");
+                          scrollTo(0, 0);
+                          return;
+                        }
+                        send(
+                          row,
+                          "save",
+                          data.draftMode
+                            ? "Mentés a DatoCMS-be"
+                            : "Mentés és azonnali publikálás",
+                        );
+                      }}
+                    >
+                      {data.draftMode
+                        ? "Mentés a DatoCMS-be"
+                        : "Mentés és publikálás"}
+                    </button>
+                    {data.draftMode && (!unchanged || row.revision > 0) && (
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={!row.title.trim()}
+                        onClick={() =>
+                          send(row, "savePublish", "Mentés és publikálás")
+                        }
+                      >
+                        Mentés és publikálás
+                      </button>
+                    )}
+                  </div>
+                  {row.version && !row.revision && (
+                    <div className="mt-6 flex gap-2 flex-wrap">
+                      {data.draftMode && row.cmsStatus !== "published" && (
+                        <button
+                          type="button"
+                          disabled={!unchanged}
+                          onClick={() =>
+                            send(row, "publish", "Mentett változat publikálása")
+                          }
+                        >
+                          Publikálás
+                        </button>
+                      )}
+                      {data.draftMode && row.published && (
+                        <button
+                          type="button"
+                          disabled={!unchanged}
+                          onClick={() =>
+                            send(row, "unpublish", "Publikálás visszavonása")
+                          }
+                        >
+                          Publikálás visszavonása
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="text-red-800"
+                        disabled={!unchanged}
+                        onClick={() =>
+                          send(row, "delete", "A referencia végleges törlése")
+                        }
+                      >
+                        Referencia törlése
+                      </button>
+                    </div>
+                  )}
+                </fieldset>
+              </form>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <h1>Referenciamunkák</h1>
+                  <button
+                    disabled={busy}
+                    className="primary"
+                    onClick={() =>
+                      open({
+                        ...empty,
+                        id: crypto.randomUUID(),
+                        revision: 0,
+                        published: false,
                       })
                     }
                   >
-                    <option value="">Nincs megadva</option>
-                    {data.brands.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="grid gap-2 text-sm min-w-0">
-                  Feltöltés a tesztprojektbe · JPG, PNG, WebP · 8 MB
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="max-w-full"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) upload(f);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-                <details className="md:col-span-2">
-                  <summary className="cursor-pointer font-semibold">
-                    Képválasztás a médiatárból ({data.images.length})
-                  </summary>
-                  <Input
-                    className="my-3"
-                    aria-label="Kép keresése"
-                    placeholder="Keresés fájlnév alapján"
-                    value={mediaQuery}
-                    onChange={(e) => setMediaQuery(e.target.value)}
-                  />
-                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-72 overflow-auto p-1">
-                    {data.images
-                      .filter((i) =>
-                        i.name.toLowerCase().includes(mediaQuery.toLowerCase()),
-                      )
-                      .map((i) => (
-                        <button
-                          className="p-1 aria-pressed:ring-2 ring-emerald-700"
-                          key={i.id}
-                          type="button"
-                          aria-pressed={i.url === row.image}
-                          onClick={() => edit({ ...row, image: i.url })}
-                        >
-                          <img
-                            className="w-full aspect-square object-cover rounded"
-                            alt={i.name}
-                            loading="lazy"
-                            src={i.url + "?w=200&h=200&fit=crop"}
-                          />
-                        </button>
-                      ))}
-                  </div>
-                </details>
-                {row.image && (
-                  <button
-                    type="button"
-                    onClick={() => edit({ ...row, image: "" })}
-                  >
-                    Kép leválasztása
-                  </button>
-                )}
-              </section>
-              <div className="flex flex-wrap gap-3">
-                <button disabled={busy} type="button" onClick={() => open()}>
-                  <ArrowLeft size={16} />
-                  Mégse
-                </button>
-                {row.revision > 0 && (
-                  <button
-                    disabled={busy}
-                    type="button"
-                    onClick={() => save(row, true)}
-                  >
-                    Piszkozat elvetése
-                  </button>
-                )}
-                <button disabled={busy} className="primary ml-auto">
-                  Helyi piszkozat mentése
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => {
-                    if (!row.title.trim()) {
-                      setMessage("Adj meg címet.");
-                      scrollTo(0, 0);
-                      return;
-                    }
-                    send(
-                      row,
-                      "save",
-                      data.draftMode
-                        ? "Mentés a DatoCMS-be"
-                        : "Mentés és azonnali publikálás",
-                    );
-                  }}
-                >
-                  {data.draftMode
-                    ? "Mentés a DatoCMS-be"
-                    : "Mentés és publikálás"}
-                </button>
-              </div>
-              {row.version && !row.revision && (
-                <div className="mt-6 flex gap-2 flex-wrap">
-                  {data.draftMode && row.cmsStatus !== "published" && (
-                    <button
-                      type="button"
-                      disabled={!unchanged}
-                      onClick={() =>
-                        send(row, "publish", "Mentett változat publikálása")
-                      }
-                    >
-                      Publikálás
-                    </button>
-                  )}
-                  {data.draftMode && row.published && (
-                    <button
-                      type="button"
-                      disabled={!unchanged}
-                      onClick={() =>
-                        send(row, "unpublish", "Publikálás visszavonása")
-                      }
-                    >
-                      Publikálás visszavonása
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="text-red-800"
-                    disabled={!unchanged}
-                    onClick={() =>
-                      send(row, "delete", "A referencia végleges törlése")
-                    }
-                  >
-                    Referencia törlése
+                    <Plus size={18} />
+                    Új referencia
                   </button>
                 </div>
-              )}
-            </fieldset>
-          </form>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <h1>Referenciamunkák</h1>
-              <button
-                className="primary"
-                onClick={() =>
-                  open({
-                    ...empty,
-                    id: crypto.randomUUID(),
-                    revision: 0,
-                    published: false,
-                  })
-                }
-              >
-                <Plus size={18} />
-                Új referencia
-              </button>
-            </div>
-            <div className="flex gap-3 items-center my-5">
-              <Search size={18} />
-              <Input
-                className="max-w-sm bg-white"
-                aria-label="Keresés"
-                placeholder="Cím, márka vagy típus"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <span className="ml-auto text-sm whitespace-nowrap">
-                {visible.length} találat
-              </span>
-            </div>
-            <section className="divide-y divide-stone-100 rounded-xl bg-white">
-              {visible.map((item) => (
-                <button
-                  key={item.id}
-                  className="w-full border-0 justify-start text-left flex-wrap px-4 py-4 hover:bg-emerald-50"
-                  onClick={() => open(item)}
-                >
-                  {item.image ? (
-                    <img
-                      className="w-20 h-16 object-cover rounded-md"
-                      src={item.image}
-                      alt=""
-                    />
-                  ) : (
-                    <Image size={32} />
+                <div className="flex gap-3 items-center my-5">
+                  <Search size={18} />
+                  <Input
+                    className="max-w-sm bg-white"
+                    aria-label="Keresés"
+                    placeholder="Cím, márka vagy típus"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  <span className="ml-auto text-sm whitespace-nowrap">
+                    {visible.length} találat
+                  </span>
+                </div>
+                <section className="divide-y divide-stone-100 rounded-xl bg-white">
+                  {visible.map((item) => (
+                    <button
+                      key={item.id}
+                      disabled={busy}
+                      className="w-full border-0 justify-start text-left flex-wrap px-4 py-4 hover:bg-emerald-50"
+                      onClick={() => open(item)}
+                    >
+                      {item.image ? (
+                        <img
+                          className="w-20 h-16 object-cover rounded-md"
+                          src={item.image}
+                          alt=""
+                        />
+                      ) : (
+                        <Image size={32} />
+                      )}
+                      <span className="flex-1 min-w-32">
+                        {item.title || item.name}
+                        <small className="block text-stone-500 mt-1">
+                          {[item.brand, item.fenceType, item.date]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </span>
+                      <span
+                        className={
+                          item.revision ? "text-amber-800" : "text-emerald-800"
+                        }
+                      >
+                        {item.revision
+                          ? "Helyi piszkozat"
+                          : item.cmsStatus === "updated"
+                            ? "Módosított"
+                            : item.published
+                              ? "Publikált"
+                              : "CMS-piszkozat"}
+                      </span>
+                      <Pencil size={16} />
+                    </button>
+                  ))}
+                  {!visible.length && (
+                    <p className="p-8">Nincs megjeleníthető referencia.</p>
                   )}
-                  <span className="flex-1 min-w-32">
-                    {item.title || item.name}
-                    <small className="block text-stone-500 mt-1">
-                      {[item.brand, item.fenceType, item.date]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </small>
-                  </span>
-                  <span
-                    className={
-                      item.revision ? "text-amber-800" : "text-emerald-800"
-                    }
-                  >
-                    {item.revision
-                      ? "Helyi piszkozat"
-                      : item.cmsStatus === "updated"
-                        ? "Módosított"
-                        : item.published
-                          ? "Publikált"
-                          : "CMS-piszkozat"}
-                  </span>
-                  <Pencil size={16} />
-                </button>
-              ))}
-              {!visible.length && (
-                <p className="p-8">Nincs megjeleníthető referencia.</p>
-              )}
-            </section>
+                </section>
+              </>
+            )}
           </>
         )}
       </main>

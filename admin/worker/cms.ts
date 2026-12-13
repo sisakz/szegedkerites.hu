@@ -234,9 +234,11 @@ export async function upload(token: string, file: File) {
     method: "PUT",
     body: await file.arrayBuffer(),
     headers: target.request_headers as Record<string, string>,
-    redirect: "error",
+    // Workerd rejects redirect:"error" on this compatibility date.
+    // Manual mode leaves redirects unfollowed and !ok rejects them.
+    redirect: "manual",
   });
-  if (!result.ok) throw new Error("Upload failed");
+  if (!result.ok) throw new CmsError(400,"A képtároló elutasította a feltöltést. Próbáld újra.");
   const asset = await client.uploads.create({ path: target.id });
   return media(asset);
 }

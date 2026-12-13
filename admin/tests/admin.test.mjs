@@ -6,7 +6,38 @@ import { makeSignature } from "better-auth/crypto";
 import { googleAllowed, allowed } from "../worker/access.ts";
 import { parseFields, empty } from "../shared.ts";
 import app from "../worker/index.ts";
-import { drafts } from "../worker/references.ts";
+import { drafts, overlay } from "../worker/references.ts";
+
+test("legacy draft preserves 2D and matches the cloned image and brand without modifying storage", () => {
+  const old = {
+    ...empty,
+    brand: "Steelvent",
+    fenceType: "2D kerítés",
+    image: "https://www.datocms-assets.com/146857/photo.png",
+  };
+  const current = {
+    ...old,
+    id: "a",
+    revision: 0,
+    published: true,
+    brandId: "b",
+    version: "c",
+    fenceType: "3D kerítés",
+    image: "https://www.datocms-assets.com/240505/photo.png",
+  };
+  const merged = overlay("a", 2, old, current);
+  assert.equal(merged.brandId, "b");
+  assert.equal(merged.image, current.image);
+  assert.equal(merged.version, "c");
+  assert.equal(merged.fenceType, "2D kerítés");
+  assert.deepEqual(merged.legacyChanges, ["3D kerítés → 2D kerítés"]);
+  assert.equal(merged.revision, 2);
+  assert.match(old.image, /146857/);
+  assert.equal(
+    overlay("a", 2, { ...old, version: "stale" }, current).version,
+    "stale",
+  );
+});
 
 const email = "owner@example.com";
 test("only verified Google addresses on the exact allowlist are admitted", () => {
