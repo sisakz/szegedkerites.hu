@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -9,7 +9,9 @@ import { BulletList, ListItem } from "@tiptap/extension-list";
 import { UndoRedo } from "@tiptap/extensions";
 import { labels, type Block } from "../content";
 import type { Media } from "../shared";
-import { uploadImage } from "./upload";
+import { searchKey } from "../catalog";
+import { Badge, StatusFilter, SearchBox, Picture } from "./common";
+import { ask, discard, useDirty } from "./dialogs";
 import { Input } from "./input";
 import {
   Bold as BoldIcon,
@@ -21,6 +23,9 @@ import {
 } from "lucide-react";
 
 type Props = {
+  target: string;
+  catalog: Catalog;
+  refresh: () => Promise<void>;
   images: Media[];
   onUpload: (image: Media) => void;
   onEdit: (editing: boolean) => void;
@@ -51,22 +56,14 @@ async function request(path: string, body?: Block) {
 }
 
 export default function Content(props: Props) {
-  const [catalog, setCatalog] = useState<Catalog>();
-  const [row, setRow] = useState<Block>();
+  const { catalog } = props;
+  const [row, setRow] = useState<Block | undefined>(() =>
+    catalog.rows.find((r) => r.id === props.target),
+  );
   const [notice, setNotice] = useState("");
+  const [status, filter] = useState("");
   const [query, search] = useState("");
-  async function load() {
-    try {
-      setCatalog(await request(""));
-    } catch (e) {
-      setNotice((e as Error).message);
-    }
-  }
-  useEffect(() => {
-    void load();
-  }, []);
   function select(item?: Block) {
-    props.onEdit(!!item);
     setRow(item);
     setNotice("");
     scrollTo(0, 0);
@@ -81,18 +78,20 @@ export default function Content(props: Props) {
           select();
           if (message) {
             setNotice(message);
-            setCatalog(undefined);
-            void load();
+            filter("");
+            search("");
+            void props.refresh();
           }
         }}
       />
     );
-  const visible = catalog?.rows
-    .filter((i) =>
-      [title(i), i.title, i.name]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
+  const visible = catalog.rows
+    .filter(
+      (i) =>
+        (!status || status === (i.revision ? "local" : i.status)) &&
+        searchKey([title(i), i.title, i.name, i.subtitle].join(" ")).includes(
+          searchKey(query),
+        ),
     )
     .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   return (
@@ -103,62 +102,40 @@ export default function Content(props: Props) {
           {notice}
         </p>
       )}
-      {!visible ? (
-        notice ? (
-          <button onClick={load}>Újrapróbálás</button>
-        ) : (
-          <p>Betöltés…</p>
-        )
-      ) : (
-        <>
-          <div className="flex items-center justify-between gap-4 mb-5">
-            <Input
-              className="max-w-sm bg-white"
-              aria-label="Blokk keresése"
-              placeholder="Keresés a tartalmi blokkok között"
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
-            <span className="whitespace-nowrap">{visible.length} blokk</span>
-          </div>
-          <div className="rounded-xl bg-white divide-y divide-stone-100">
-            {visible.map((i) => (
-              <button
-                key={i.id}
-                type="button"
-                className="w-full border-0 justify-start text-left p-4 hover:bg-emerald-50 flex-wrap"
-                onClick={() => select(i)}
-              >
-                <span className="min-w-36 flex-1">
-                  {title(i)}
-                  <small className="block text-stone-500 mt-1">{i.title}</small>
-                </span>
-                <span
-                  className={
-                    i.revision || i.status !== "published"
-                      ? "text-amber-800"
-                      : "text-emerald-800"
-                  }
-                >
-                  {i.revision
-                    ? "Helyi piszkozat"
-                    : i.status === "published"
-                      ? "Publikált"
-                      : i.status === "updated"
-                        ? "Módosított"
-                        : "CMS-piszkozat"}
-                </span>
-                <Pencil size={16} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      <div className="toolbar">
+        <SearchBox
+          placeholder="Keresés a tartalmi blokkok között"
+          value={query}
+          set={search}
+        />
+        <StatusFilter value={status} set={filter} />
+        <span className="whitespace-nowrap">{visible.length} blokk</span>
+      </div>
+      <div className="rounded-xl bg-white divide-y divide-stone-100">
+        {!visible.length && (
+          <p className="p-6">Nincs találat. Próbálj másik szűrőt.</p>
+        )}
+        {visible.map((i) => (
+          <button
+            key={i.id}
+            type="button"
+            className="w-full border-0 justify-start text-left p-4 hover:bg-emerald-50 flex-wrap"
+            onClick={() => select(i)}
+          >
+            <span className="min-w-36 flex-1">
+              {title(i)}
+              <small className="block text-stone-500 mt-1">{i.title}</small>
+            </span>
+            <Badge state={i.revision ? "local" : i.status} />
+            <Pencil size={16} />
+          </button>
+        ))}
+      </div>
     </>
   );
 }
-
 function Edit({
+  onEdit,
   initial,
   mode,
   images,
@@ -173,7 +150,7 @@ function Edit({
   const [preview, toggle] = useState(false);
   const [busy, wait] = useState(false);
   const [note, notify] = useState("");
-  const [filter, search] = useState("");
+
   const editor = useEditor({
     injectCSS: false,
     extensions: [
@@ -197,7 +174,12 @@ function Edit({
     if (!editor || busy) return;
     if (
       action !== "draft" &&
-      !confirm(label + " a tesztprojektben?\n" + title(row))
+      !(await ask(
+        label + (action === "discard" ? "?" : " a tesztprojektben?"),
+        title(row),
+        label,
+        action === "discard" || action === "unpublish",
+      ))
     )
       return;
     wait(true);
@@ -226,21 +208,7 @@ function Edit({
       wait(false);
     }
   }
-  async function upload(file: File) {
-    wait(true);
-    notify("Kép feltöltése…");
-    try {
-      const img = await uploadImage(file);
-      onUpload(img);
-      set({ ...row, imageId: img.id });
-      notify("Kép feltöltve. A hozzárendeléshez mentsd a blokkot.");
-    } catch (e) {
-      notify((e as Error).message);
-    } finally {
-      wait(false);
-      scrollTo(0, 0);
-    }
-  }
+  useDirty(busy || row !== initial || !!editor?.can().undo(), onEdit);
   if (!editor) return <p>Betöltés…</p>;
   const tools = [
     [
@@ -267,6 +235,7 @@ function Edit({
   return (
     <fieldset disabled={busy} className="min-w-0">
       <h1>{title(row)}</h1>
+      <Badge state={row.revision ? "local" : row.status} />
       <p>
         {mode
           ? "A CMS-piszkozat külön publikálható."
@@ -279,11 +248,8 @@ function Edit({
       )}
       <div className="my-4 flex flex-wrap gap-2">
         <button
-          onClick={() => {
-            if (
-              (row === initial && !editor.can().undo()) ||
-              confirm("Kilépsz a nem mentett változtatások elvetésével?")
-            )
+          onClick={async () => {
+            if ((row === initial && !editor.can().undo()) || (await discard()))
               close();
           }}
         >
@@ -316,7 +282,7 @@ function Edit({
             </label>
           ))
         )}
-        {image && (
+        {preview && image && (
           <figure>
             <img
               className="rounded-lg max-h-60 object-contain"
@@ -328,57 +294,11 @@ function Edit({
         )}
         {!preview && (
           <>
-            <details>
-              <summary className="cursor-pointer">
-                Kép kiválasztása vagy cseréje
-              </summary>
-              <Input
-                className="my-2"
-                placeholder="Kép keresése"
-                aria-label="Kép keresése"
-                value={filter}
-                onChange={(e) => search(e.target.value)}
-              />
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 max-h-64 overflow-auto p-1">
-                {images
-                  .filter((i) =>
-                    i.name.toLowerCase().includes(filter.toLowerCase()),
-                  )
-                  .map((i) => (
-                    <button
-                      className="p-1 aria-pressed:ring-2 ring-emerald-700"
-                      key={i.id}
-                      aria-pressed={i.id === row.imageId}
-                      onClick={() => set({ ...row, imageId: i.id })}
-                    >
-                      <img
-                        className="w-full aspect-square object-cover"
-                        loading="lazy"
-                        src={i.url + "?w=200&h=200&fit=crop"}
-                        alt={i.name}
-                      />
-                    </button>
-                  ))}
-              </div>
-              <label className="block my-3">
-                Feltöltés · JPG, PNG, WebP · 8 MB
-                <input
-                  className="block max-w-full"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void upload(f);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              {image && (
-                <button onClick={() => set({ ...row, imageId: "" })}>
-                  Kép leválasztása
-                </button>
-              )}
-            </details>
+            <Picture
+              library={{ images, onUpload }}
+              value={image?.url ?? ""}
+              pick={(m) => set({ ...row, imageId: m?.id ?? "" })}
+            />
             <div className="flex flex-wrap gap-1">
               {tools.map(([name, Icon, command, mark]) => (
                 <button
@@ -397,7 +317,7 @@ function Edit({
         )}
         <EditorContent editor={editor} />
       </section>
-      <div className="flex gap-2 flex-wrap">
+      <div className="actions">
         {!!row.revision && (
           <button onClick={() => send("discard", "Helyi piszkozat elvetése")}>
             Piszkozat elvetése

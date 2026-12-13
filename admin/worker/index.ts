@@ -6,12 +6,16 @@ import { drafts } from "./references.ts";
 import { catalog, change, upload, CmsError } from "./cms.ts";
 import { parseFields } from "../shared.ts";
 import { blocks, modify } from "./content.ts";
+import { catalogStore, Conflict } from "./catalog.ts";
+import { Invalid } from "../catalog.ts";
 
 const app = new Hono<{ Bindings: Env; Variables: { editor: string } }>();
 app.onError((err, c) =>
-  err instanceof CmsError
-    ? c.json({ message: err.message }, err.status)
-    : c.json({ error: "unavailable" }, 503),
+  err instanceof Invalid || err instanceof Conflict
+    ? c.json({ message: err.message }, err instanceof Conflict ? 409 : 400)
+    : err instanceof CmsError
+      ? c.json({ message: err.message }, err.status)
+      : c.json({ error: "unavailable" }, 503),
 );
 app.use("*", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
@@ -49,6 +53,35 @@ app.use("/api/admin/*", async (c, next) => {
 });
 
 const path = "/api/admin/references";
+app.get("/api/admin/session", (c) => c.json({ email: c.get("editor") }));
+app.get("/api/admin/catalog", async (c) =>
+  c.json(await catalogStore(c.env.DB).list()),
+);
+app.get("/api/admin/catalog/history/:id", async (c) =>
+  c.json(await catalogStore(c.env.DB).history(c.req.param("id"))),
+);
+app.post(
+  "/api/admin/catalog/:operation",
+  bodyLimit({ maxSize: 512 * 1024 }),
+  async (c) => {
+    const store = catalogStore(c.env.DB);
+    const value = await c.req.json().catch(() => null);
+    switch (c.req.param("operation")) {
+      case "category":
+        await store.category(value);
+        break;
+      case "remove":
+        await store.removeCategory(value);
+        break;
+      case "products":
+        await store.save(value, c.get("editor"));
+        break;
+      default:
+        return c.notFound();
+    }
+    return c.json({ ok: true });
+  },
+);
 app.get("/api/admin/content", async (c) => c.json(await blocks(c.env)));
 app.post(
   "/api/admin/content/:id/:action",
