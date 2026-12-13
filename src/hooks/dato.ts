@@ -110,7 +110,6 @@ export const useReferenceCards = () => {
       fenceType: referenceCard.fenceType,
     }));
   }, [data]);
-  console.log("rendering");
   return {
     referenceCards,
     loading,

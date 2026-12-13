@@ -12,7 +12,6 @@ const Benefits = () => {
   const { content: benefitsSection } = useStaticContents("benefits-section");
   const { benefitCards } = useBenefitCards();
   const { title } = benefitsSection;
-  console.log(benefitCards);
   return (
     <Section
       id="benefits"

@@ -1,7 +1,4 @@
 import { ThemeProvider } from "@mui/material/styles";
-import store from "./store";
-import { Provider } from "react-redux";
-import Main from "./layout/Main/Main";
 import Header from "./layout/Header/Header";
 import Footer from "./layout/Footer/Footer";
 import { theme } from "./theme/theme";
@@ -27,16 +24,13 @@ function App() {
     <HelmetProvider>
       <div className="app">
         <Meta />
-        <Provider store={store}>
-          <ThemeProvider theme={theme}>
-            <BrowserRouter>
-              <SzegedkeritesRoutes />
-              <Header />
-              <Main />
-              <Footer />
-            </BrowserRouter>
-          </ThemeProvider>
-        </Provider>
+        <ThemeProvider theme={theme}>
+          <BrowserRouter>
+            <SzegedkeritesRoutes />
+            <Header />
+            <Footer />
+          </BrowserRouter>
+        </ThemeProvider>
       </div>
     </HelmetProvider>
   );
