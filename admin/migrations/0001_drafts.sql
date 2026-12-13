@@ -1,0 +1,7 @@
+CREATE TABLE reference_draft (
+  id TEXT PRIMARY KEY,
+  content TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  editor TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
