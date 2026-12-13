@@ -1,6 +1,9 @@
-name: pnpm Example Workflow
+name: Build and publish Szegedkerites.hu
 on:
   push:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -20,30 +23,47 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: "pnpm"
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+      - run: pnpm lint
       - name: Build
         run: pnpm build
+      - run: node scripts/check-cname.mjs dist/CNAME
       - name: Upload production-ready build files
         uses: actions/upload-artifact@v4
         with:
           name: production-files
           path: ./dist
+          if-no-files-found: error
   deploy:
     name: Deploy
     needs: build
     runs-on: ubuntu-22.04
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    concurrency:
+      group: szegedkerites-pages
+      cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
           name: production-files
           path: ./dist
-      - name: Deploy to Github Pages
+      - run: node scripts/check-cname.mjs dist/CNAME
+      - name: Check that main still points to this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$latest" = "$GITHUB_SHA"
+      - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v3
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
           publish_branch: gh-pages
-          cname: example.com
           commit_message: "Deploy ${{ github.sha }}"
