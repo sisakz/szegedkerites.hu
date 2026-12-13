@@ -7,14 +7,15 @@ import { BrowserRouter } from "react-router-dom";
 import "./App.css";
 import { HelmetProvider } from "react-helmet-async";
 import Meta from "./components/Meta";
-import ReactGA from "react-ga4";
+import { ReactGAImplementation } from "react-ga4";
 import { useEffect } from "react";
 const TRACKING_ID = "G-BGJVG7H0DW";
+const analytics = new ReactGAImplementation();
 
 function App() {
   useEffect(() => {
-    ReactGA.initialize(TRACKING_ID);
-    ReactGA.send({
+    analytics.initialize(TRACKING_ID);
+    analytics.send({
       hitType: "pageview",
       page: "/landingpage",
       title: "Landing Page",

@@ -4,7 +4,7 @@ React 18, TypeScript, Material UI és Vite alapú bemutatkozó oldal. A főoldal
 
 ## Helyi fejlesztés
 
-A CI-vel azonos környezethez Node.js 20 és pnpm 9 szükséges. A projekt gyökeréből futtasd a parancsokat.
+A CI-vel azonos környezethez Node.js 24 és pnpm 10.34.10 szükséges. A projekt gyökeréből futtasd a parancsokat.
 
 | Parancs | Feladat |
 | --- | --- |
@@ -20,7 +20,7 @@ A DatoCMS GraphQL-lekérdezései az `src/hooks/dato.ts` fájlban vannak. A telje
 
 A GitHub Actions minden push után ellenőriz és fordít. Csak a main ágra küldött sikeres változat kerülhet a gh-pages ág gyökerébe. A GitHub Pages innen szolgálja ki az oldalt. A domain forrása a `public/CNAME`. A kiadás előtt ellenőrizd a `dist/CNAME` tartalmát, a navigációt, a galériát és az űrlapot mobilon és asztali nézetben.
 
-Kiadás után ellenőrizd az Actions futást, a Pages buildet és a [főoldalt](https://szegedkerites.hu/). Ismert korlát, hogy a [kapcsolatoldal](https://szegedkerites.hu/kapcsolat) közvetlen betöltése 404-et adhat a statikus tárhelyen. Ezt a helyi Vite előnézet elfedheti.
+Kiadás után ellenőrizd az Actions futást, a Pages buildet és a [főoldalt](https://szegedkerites.hu/). A [kapcsolatoldal](https://szegedkerites.hu/kapcsolat) közvetlen betöltését a build során létrehozott `dist/kapcsolat/index.html` biztosítja. A GitHub Pages átirányíthat a záró perjeles címre. Új útvonalnál bővítsd a `scripts/build-pages.mjs` fájlt is.
 
 ## Visszaállítás
 
