@@ -2,11 +2,16 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { configured, createAuth, type Env } from "./auth.ts";
 import { allowed } from "./access.ts";
-import { datoSource, drafts } from "./references.ts";
+import { drafts } from "./references.ts";
+import { catalog, change, upload, CmsError } from "./cms.ts";
 import { parseFields } from "../shared.ts";
 
 const app = new Hono<{ Bindings: Env; Variables: { editor: string } }>();
-app.onError((_, c) => c.json({ error: "unavailable" }, 503));
+app.onError((err, c) =>
+  err instanceof CmsError
+    ? c.json({ message: err.message }, err.status)
+    : c.json({ error: "unavailable" }, 503),
+);
 app.use("*", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
   if (!configured(c.env)) return c.json({ error: "configuration" }, 503);
@@ -43,13 +48,52 @@ app.use("/api/admin/*", async (c, next) => {
 });
 
 const path = "/api/admin/references";
-app.get(path, async (c) =>
-  c.json({
+app.get(path, async (c) => {
+  const data = await catalog(c.env.DATO_WRITE_TOKEN, c.env.DATO_READ_TOKEN);
+  return c.json({
+    ...data,
     email: c.get("editor"),
-    rows: await drafts(c.env.DB).list(datoSource(c.env.DATO_READ_TOKEN)),
-  }),
+    rows: await drafts(c.env.DB).list({ list: async () => data.rows }),
+  });
+});
+app.post(
+  "/api/admin/images",
+  bodyLimit({ maxSize: 8 * 1024 * 1024 + 8192 }),
+  async (c) => {
+    const file = (await c.req.formData()).get("file");
+    if (!(file instanceof File)) return c.json({ error: "file" }, 400);
+    return c.json(await upload(c.env.DATO_WRITE_TOKEN, file));
+  },
 );
 app.use(path + "/*", bodyLimit({ maxSize: 16384 }));
+app.post(path + "/:id/:action", async (c) => {
+  const row = await c.req.json().catch(() => null);
+  const action = c.req.param("action") ?? "";
+  if (
+    !row ||
+    row.id !== c.req.param("id") ||
+    !Number.isSafeInteger(row.revision) ||
+    row.revision < 0 ||
+    !["save", "publish", "unpublish", "delete"].includes(action)
+  )
+    return c.json({ error: "invalid" }, 400);
+  const local = await c.env.DB.prepare(
+    "SELECT revision FROM reference_draft WHERE id=?",
+  )
+    .bind(row.id)
+    .first<{ revision: number }>();
+  if ((local?.revision ?? 0) !== row.revision || (local && action !== "save"))
+    return c.json({ error: "conflict" }, 409);
+  const result = await change(
+    c.env.DATO_WRITE_TOKEN,
+    c.env.DATO_READ_TOKEN,
+    action,
+    row,
+  );
+  const retained =
+    local && !(await drafts(c.env.DB).discard(row.id, row.revision));
+  return c.json({ id: result.id, retained: !!retained });
+});
 app.on(["PUT", "DELETE"], path + "/:id", async (c) => {
   const id = c.req.param("id") ?? "";
   const revision = Number(c.req.header("If-Match"));
@@ -63,9 +107,15 @@ app.on(["PUT", "DELETE"], path + "/:id", async (c) => {
   let saved: boolean;
   if (c.req.method === "DELETE") saved = await repo.discard(id, revision);
   else {
-    const data = parseFields(await c.req.json().catch(() => null));
+    const body = await c.req.json().catch(() => null);
+    const data = parseFields(body);
     if (!data) return c.json({ error: "invalid" }, 400);
-    saved = await repo.save(id, data, revision, c.get("editor"));
+    saved = await repo.save(
+      id,
+      { ...data, brandId: body.brandId, version: body.version },
+      revision,
+      c.get("editor"),
+    );
   }
   return saved ? c.json({ ok: true }) : c.json({ error: "conflict" }, 409);
 });

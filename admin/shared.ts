@@ -6,7 +6,16 @@ export type Fields = {
   brand: string;
   image: string;
 };
-export type Row = Fields & { id: string; revision: number; published: boolean };
+export type Row = Fields & {
+  id: string;
+  revision: number;
+  published: boolean;
+  brandId?: string;
+  version?: string;
+  cmsStatus?: string;
+  draftMode?: boolean;
+};
+export type Media = { id: string; url: string; name: string };
 export const empty: Fields = {
   title: "",
   name: "",

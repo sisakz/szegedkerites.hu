@@ -12,6 +12,7 @@ export interface Env {
   BETTER_AUTH_SECRET: string;
   ADMIN_EMAILS: string;
   DATO_READ_TOKEN: string;
+  DATO_WRITE_TOKEN: string;
 }
 
 export function configured(env: Env) {

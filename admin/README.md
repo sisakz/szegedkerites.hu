@@ -25,11 +25,15 @@ A helyi cím [http://127.0.0.1:8787](http://127.0.0.1:8787). A dev parancs az in
 
 [Better Auth Google integráció](https://better-auth.com/docs/authentication/google)
 
-## Adatút és korlátok
+## DatoCMS-tesztprojekt
 
-- A DatoCMS publikus GraphQL sémájában a felméréskor 6 referencia és 15 statikus tartalom látszott. Három referenciához nem tartozott kép. A publikus galéria ezeket már eddig is kiszűrte. A lekérdezés nem tartalmazza a DatoCMS belső piszkozatait.
-- A `worker/references.ts` PublishedSource interfésze mögött DatoCMS-olvasó van. A D1 tárolja a külön szerkesztési példányokat és a Better Auth adatait. A piszkozat elfedi az azonos azonosítójú forrást. Elvetéskor az aktuális publikált tartalom ismét megjelenik. Új referencia elvetésekor csak a helyi példány törlődik.
-- A szerkesztő külön kezeli a belső nevet, a publikus címet, a dátumot, a kerítéstípust, a márkanevet és a kép URL-jét. A márka a DatoCMS-ben kapcsolat. Írás előtt szükséges a márkaazonosító és a médiatár azonosítóinak kezelése.
-- A piszkozat revíziószáma az egyidejű D1-módosítások ellen véd. A DatoCMS külső változásait publikálás előtt külön össze kell hasonlítani.
-- Nincs DatoCMS-írás, képfeltöltés vagy publikálás. A következő mérföldkő a márkák, a feltöltések és a szerkesztői jogosultságok ellenőrzése elkülönített CMS-környezetben. A statikus tartalmak szerkesztése és a termékkatalógus későbbi feladat.
-- A Hono útvonalak és a tartalomforrás hordozhatók. Node.js üzemeltetéshez külön adatbázis-adapter és szerverbelépési pont kell. Az éles Cloudflare-próbához külön EU D1, külön HTTPS OAuth-kliens, Worker-titkok, mentési próba és tényleges CPU-mérés szükséges. A helyi teszt nem igazolja az ingyenes CPU-keret teljesülését.
+Az admin kizárólag a 240505 projekt main környezetében szerkeszti a Reference modellt. A Worker minden távoli írás és feltöltés előtt lekéri a projekt azonosítóját. Eltéréskor leáll. A módosítás, törlés és publikálás előtt a modell- és rekordverziót is ellenőrzi. Az éles frontend külön konfigurációval működik.
+
+A helyi `.dev.vars` fájlban mindkét token szükséges. A `DATO_READ_TOKEN` a tesztprojekt publikált márkáit és referenciáit éri el a Content Delivery API-n. A `DATO_WRITE_TOKEN` a Content Management API-t használja az aktuális rekordok, a modell, a médiatár és a projektazonosító olvasásához, illetve a referenciák szerkesztéséhez és képek létrehozásához. Kulcscsere után indítsd újra a helyi Workert. A fejlesztői Editor szerepkör szélesebb a szükségesnél.
+
+- A helyi piszkozat mentése D1-be ír. Az elvetése visszaállítja a DatoCMS aktuális nézetét. Új helyi rekord esetén csak a helyi példány szűnik meg.
+- A DatoCMS-be mentés kikapcsolt Draft/Published beállításnál rögtön publikál a tesztprojektben. Bekapcsolt állapotban a mentett változat külön publikálható. A közzétett változat visszavonása is csak ebben a módban elérhető.
+- A feltöltött JPG, PNG vagy WebP kép azonnal bekerül a tesztprojekt médiatárába. A mérethatár 8 MiB. A referencia mentése kapcsolja a képet a rekordhoz. A kép leválasztása vagy a referencia törlése megőrzi a médiafájlt.
+- A tesztprojekt külső szerkesztésekor a korábbi piszkozat elavulhat. Ütközésnél másold ki a változtatásokat, vesd el a helyi piszkozatot, majd az aktuális verziót szerkeszd. A régi, verzióazonosító nélküli piszkozatoknál ugyanez szükséges.
+- A márkalista az első 100 publikált márkát kezeli. A képek és a referenciák lapozottan töltődnek be. A távoli DatoCMS-művelet és a helyi D1-piszkozat törlése két külön lépés. Kapcsolati hiba után ellenőrizd a tényleges állapotot.
+- A statikus tartalmak szerkesztése, a termékkatalógus és az éles telepítés külön feladat. A helyi próba nem igazolja a Cloudflare ingyenes CPU-keretének teljesülését.
