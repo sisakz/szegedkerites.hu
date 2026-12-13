@@ -1,8 +1,6 @@
 import { IconButton, Stack } from "@mui/material";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ReferenceCard, { ReferenceCardType } from "./ReferenceCard";
-// import { references } from "./references";
-// import { references as referenceCards_ } from "./references";
 import ArrowLeftIcon from "@mui/icons-material/ArrowLeft";
 import ArrowRightIcon from "@mui/icons-material/ArrowRight";
 import SingleReferenceCard from "./SingleReferenceCard";
@@ -39,43 +37,43 @@ const ReferenceSlider = ({ referenceCards }: ReferenceSliderProps) => {
     cards[currentCardIndex],
     cards[nextCardIndex],
   ];
-  const [buttonsDisabled, setButtonsDisabled] = useState(false);
-  const [position, setPosition] = useState(-cardWidth);
-  const [transition, setTransition] = useState("left 0.3s");
-  const baseTransition = "left 0.3s ease-in-out";
+  const [direction, setDirection] = useState(0);
+  const timeout = useRef<number | null>(null);
+  const buttonsDisabled = length < 2 || direction !== 0;
+  const position = -(1 + direction) * cardWidth;
+  const transition = direction === 0 ? "none" : "left 0.3s ease-in-out";
 
-  const changeCard = (direction: "next" | "previous", length: number) => {
-    setButtonsDisabled(true);
-    setTransition(baseTransition);
-    setPosition(
-      direction === "next" ? position - cardWidth : position + cardWidth
-    );
-    setTimeout(() => {
-      setTransition("");
-      setPosition(-cardWidth);
-      setCurrentCardIndex((prev) => {
-        const nextCardIndex = prev < length - 1 ? prev + 1 : 0;
-        const prevCardIndex = prev > 0 ? prev - 1 : length - 1;
-        const newIndex = direction === "next" ? nextCardIndex : prevCardIndex;
-        return newIndex;
-      });
-      setButtonsDisabled(false);
+  const changeCard = useCallback((step: 1 | -1) => {
+    if (length < 2 || timeout.current !== null) return;
+    setDirection(step);
+    timeout.current = window.setTimeout(() => {
+      setDirection(0);
+      setCurrentCardIndex((index) => (index + step + length) % length);
+      timeout.current = null;
     }, 300);
-  };
+  }, [length]);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      changeCard("next", length);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [length]);
+    setCurrentCardIndex(0);
+    setDirection(0);
+    if (length < 2) return;
+
+    const interval = window.setInterval(() => changeCard(1), 5000);
+    return () => {
+      window.clearInterval(interval);
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+      timeout.current = null;
+    };
+  }, [cardWidth, length, changeCard]);
+
+  if (!length) return null;
 
   return (
     <Stack justifyContent="center" alignItems="center" flexDirection="row">
       <IconButton
         aria-label="left"
         disabled={buttonsDisabled}
-        onClick={() => changeCard("previous", length)}
+        onClick={() => changeCard(-1)}
         color="primary"
       >
         <ArrowLeftIcon />
@@ -104,9 +102,9 @@ const ReferenceSlider = ({ referenceCards }: ReferenceSliderProps) => {
         </Stack>
       </Stack>
       <IconButton
-        aria-label="left"
+        aria-label="right"
         disabled={buttonsDisabled}
-        onClick={() => changeCard("next", length)}
+        onClick={() => changeCard(1)}
         color="primary"
       >
         <ArrowRightIcon />
