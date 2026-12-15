@@ -56,6 +56,14 @@ A [kezdőlap](http://127.0.0.1:8787/#home) a piszkozatokat és a kép nélküli 
 4. Archiválás után az Archivált szűrővel találod meg a terméket. A cikkszám foglalt marad. Az Előzmények az utolsó 20 mentést listázza. A korábbi változat betöltése után a mentés új piszkozatot hoz létre ugyanannál a terméknél. A történeti változatok árakat is tartalmaznak.
 5. A [Médiatár](http://127.0.0.1:8787/#media) fájlnév szerint kereshető. Legfeljebb 12 kép tölthető fel egyenként egy sorozatban. A sikeres feltöltések megmaradnak, az újrapróbálás csak a hibás fájlokat érinti. A szerkesztő képválasztója egyetlen képet fogad.
 
+### Termékek rendezése
+
+A Kategóriák nézetben a kategória nevére kattintva jelennek meg a közvetlenül hozzá tartozó termékek. A sor végén a plusz az adott kategóriával nyitja meg az új terméket. A ceruza a kategóriát szerkeszti.
+
+A kategóriák bal szélén lévő fogantyúval a főkategóriák az összes hozzájuk tartozó sorral együtt rendezhetők. Az alkategóriák saját főkategóriájukon belül mozgathatók. Másik főkategóriát a ceruza ikonnal megnyitható szerkesztőben választhatsz. A fogantyúra kattintva listából is kiválasztható a hely. A sorrend mentése az érintett szinten 1-től újraszámozza a pozíciókat.
+
+A termék bal oldalán lévő fogantyút húzd a kívánt helyre. A zöld vonal jelzi a beszúrás helyét. A kategória fejlécére ejtett termék a lista végére kerül, zárt kategóriánál is. Az Escape megszakítja a húzást. A fogantyúra kattintva vagy billentyűzettel megnyitva kiválasztható a kategória és a beszúrás helye. Az áthelyezés automatikusan mentődik. A `0004_product_order.sql` migráció az első átálláskor megtartja a korábbi sorrendet. A sorrend a kategóriákon belül értendő.
+
 ### CSV-adatbevitel
 
 A Termékek oldalon a CSV-import ablakból tölthető le a fejléc. UTF-8 kódolást és pontosvesszős mezőelválasztást használj. Táblázatkezelőben a cikkszámot szövegként kezeld a kezdő nullák megőrzéséhez.

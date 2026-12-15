@@ -40,6 +40,11 @@ test("isolated D1 catalog: hierarchy, atomic stock codes, stale revisions, histo
     ";",
   ))
     if (part.trim()) await db.prepare(part).run();
+  for (const part of readFileSync(
+    "migrations/0004_product_order.sql",
+    "utf8",
+  ).split(";"))
+    if (part.trim()) await db.prepare(part).run();
   const store = catalogStore(db);
   const cat = {
     id: "new",
@@ -94,5 +99,74 @@ test("isolated D1 catalog: hierarchy, atomic stock codes, stale revisions, histo
   const history = await store.history(b.id);
   assert.equal(history[0].snapshot.state, "archived");
   assert.equal(history[1].snapshot.state, "draft");
-  assert.equal((await store.list()).products.length, 2);
+  const c = product("C");
+  await store.save([c], "tester");
+  const order = async (category) =>
+    (await store.list()).products
+      .filter((p) => p.category === category)
+      .map((p) => p.id);
+  const move = (id, revision, category, before) =>
+    store.move({ id, revision, category, before }, "tester");
+  await move(c.id, 1, "panel", a.id);
+  assert.deepEqual(await order("panel"), [c.id, a.id, b.id]);
+  await assert.rejects(move(c.id, 1, "panel", b.id), /változott/);
+  await assert.rejects(move(a.id, 1, "garden", b.id), /változott/);
+  assert.deepEqual(await order("panel"), [c.id, a.id, b.id]);
+  await move(c.id, 2, "panel", b.id);
+  assert.deepEqual(await order("panel"), [a.id, c.id, b.id]);
+  await move(c.id, 3, "garden", null);
+  assert.deepEqual(await order("garden"), [c.id]);
+  assert.equal((await store.history(c.id))[0].snapshot.category, "garden");
+  await move(c.id, 4, "panel", null);
+  await store.save([{ ...first, name: "Edited" }], "tester");
+  assert.deepEqual(await order("panel"), [a.id, b.id, c.id]);
+});
+test("category order is atomic, scoped to siblings and revision checked", async (t) => {
+  const proxy = await getPlatformProxy({ persist: false });
+  t.after(() => proxy.dispose());
+  const db = proxy.env.DB;
+  for (const file of ["0003_catalog", "0004_product_order"])
+    for (const stmt of readFileSync(
+      "migrations/" + file + ".sql",
+      "utf8",
+    ).split(";"))
+      if (stmt.trim()) await db.prepare(stmt).run();
+  const store = catalogStore(db);
+  const siblings = async (parent) =>
+    (await store.list()).categories.filter((c) => c.parent === parent);
+  const roots = await siblings(null),
+    kids = await siblings("fence");
+  await store.reorderCategories({ parent: null, order: [...roots].reverse() });
+  assert.deepEqual(
+    (await siblings(null)).map((c) => c.id),
+    ["garden", "fence"],
+  );
+  assert.deepEqual(await siblings("fence"), kids);
+  await assert.rejects(
+    store.reorderCategories({ parent: null, order: roots }),
+    /változott/,
+  );
+  await assert.rejects(
+    store.reorderCategories({ parent: "fence", order: kids.slice(1) }),
+    /változott/,
+  );
+  await assert.rejects(
+    store.reorderCategories({
+      parent: "fence",
+      order: [roots[0], ...kids.slice(1)],
+    }),
+    /változott/,
+  );
+  await assert.rejects(
+    store.reorderCategories({ parent: "fence", order: [kids[0], kids[0]] }),
+    /Érvénytelen/,
+  );
+  await store.reorderCategories({
+    parent: "fence",
+    order: [...kids].reverse(),
+  });
+  assert.deepEqual(
+    (await siblings("fence")).map((c) => c.id),
+    kids.map((c) => c.id).reverse(),
+  );
 });

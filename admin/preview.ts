@@ -44,3 +44,18 @@ export function previewCatalog({ categories, products }: Catalog) {
   };
 }
 export type PreviewItem = ReturnType<typeof previewCatalog>["products"][number];
+
+export async function catalogDigest(payload: ReturnType<typeof previewCatalog>) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(JSON.stringify(payload)),
+  );
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export type Release = {
+  revision: number;
+  created: string;
+  source: number | null;
+  digest: string | null;
+  total: number;
+};

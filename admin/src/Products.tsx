@@ -1,3 +1,5 @@
+import MoveHandle from "./MoveHandle";
+import Releases from "./Releases";
 import { previewCatalog, type PreviewItem } from "../preview";
 import { useState } from "react";
 import {
@@ -146,12 +148,19 @@ export default function Products({
   async function close() {
     if (!busy && (!dirty || (await discard()))) reset();
   }
-  async function save(op: string, value: unknown, msg: string) {
+  async function save(
+    op: string,
+    value: unknown,
+    msg: string,
+    reveal?: string,
+  ) {
     if (busy) return;
     wait(true);
     warn("");
     try {
+      tell("");
       await api("/api/admin/catalog/" + op, value);
+      if (tree && reveal) expand((prev) => ({ ...prev, [reveal]: true }));
       reset();
       choose("");
       search("");
@@ -212,7 +221,38 @@ export default function Products({
       {!category && !product && !importing && errorBox}
     </>
   );
+  const [expanded, expand] = useState<Record<string, boolean>>({});
+  function productRow(p: Product) {
+    return (
+      <button
+        key={p.id}
+        className="line"
+        disabled={busy}
+        onClick={() => set(p)}
+      >
+        <Photo url={p.image} />
+        <span className="grow">
+          {p.name}
+          <small>
+            {[tree ? p.variants[0].size : path(p.category), p.variants[0].sku]
+              .filter(Boolean)
+              .join(" · ")}{" "}
+            · {p.variants.length} változat
+          </small>
+        </span>
+        <Badge state={p.state === "draft" ? "product" : p.state} />
+        <ChevronRight size={17} />
+      </button>
+    );
+  }
+  let treeView;
   if (tree) {
+    const grouped = new Map<string, Product[]>();
+    for (const item of products) {
+      const group = grouped.get(item.category) ?? [];
+      group.push(item);
+      grouped.set(item.category, group);
+    }
     const c = category;
     function patch(v: Partial<Category>) {
       if (c) {
@@ -221,7 +261,7 @@ export default function Products({
       }
     }
     const children = c && categories.some((k) => k.parent === c.id);
-    return (
+    treeView = (
       <>
         <div className="intro">
           <h1>Kategóriák</h1>
@@ -230,28 +270,156 @@ export default function Products({
             Új kategória
           </button>
         </div>
+        <p className="mb-4">
+          A fogantyúval húzd a sorokat a kívánt helyre, vagy kattints rá a
+          sorrend beállításához. Az alkategóriák a saját főkategóriájukon belül
+          mozgathatók. A termékeket másik kategóriára is húzhatod.
+        </p>
         {feedback}
         <section className="panel">
-          {ordered.map((k) => (
-            <div key={k.id} className={"line " + (k.parent ? "child" : "root")}>
-              <button className="plain grow" onClick={() => edit(k)}>
-                <Photo c={k} url={k.image} />
-                <span>
-                  {k.name}
-                  <small>
-                    {products.filter((p) => includes(p, k.id)).length} termék
-                  </small>
-                </span>
-                <Pencil size={15} />
-              </button>
-              {!k.parent && (
-                <button onClick={() => edit(fresh(k.id))}>
-                  <Plus size={15} />
-                  Alkategória
-                </button>
-              )}
-            </div>
-          ))}
+          {ordered.map((k) => {
+            const siblings = ordered.filter((c) => c.parent === k.parent);
+            const items = grouped.get(k.id) ?? [];
+            const open = !!expanded[k.id];
+            const add = "Új termék – " + path(k.id);
+            const rename = "Kategória szerkesztése – " + path(k.id);
+            return (
+              <div
+                key={k.id}
+                data-group={k.id}
+                data-parent={k.parent ?? ""}
+                className={k.parent ? "child" : "root"}
+              >
+                <div className="category-row">
+                  <MoveHandle
+                    item={k}
+                    categories={ordered}
+                    products={products}
+                    disabled={busy || siblings.length < 2}
+                    move={({ before }) => {
+                      const i = siblings.indexOf(k);
+                      if (
+                        before === k.id ||
+                        before === (siblings[i + 1]?.id ?? null)
+                      )
+                        return;
+                      const next = siblings.filter((c) => c.id !== k.id);
+                      next.splice(
+                        before === null
+                          ? next.length
+                          : next.findIndex((c) => c.id === before),
+                        0,
+                        k,
+                      );
+                      void save(
+                        "category-order",
+                        {
+                          parent: k.parent,
+                          order: next.map(({ id, revision }) => ({
+                            id,
+                            revision,
+                          })),
+                        },
+                        "Kategóriasorrend mentve.",
+                      );
+                    }}
+                  />
+
+                  <h2>
+                    <button
+                      className="plain"
+                      aria-expanded={open}
+                      aria-controls={"items-" + k.id}
+                      onClick={() =>
+                        expand((prev) => ({ ...prev, [k.id]: !prev[k.id] }))
+                      }
+                    >
+                      <ChevronRight className="fold" size={18} />
+                      <Photo c={k} url={k.image} />
+                      <span>
+                        {k.name}
+                        <small>{items.length} termék</small>
+                      </span>
+                    </button>
+                  </h2>
+                  {!k.parent && (
+                    <button
+                      className="subcategory"
+                      onClick={() => edit(fresh(k.id))}
+                    >
+                      Alkategória hozzáadása
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={rename}
+                    aria-label={rename}
+                    onClick={() => edit(k)}
+                  >
+                    <Pencil size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="primary add-item"
+                    disabled={busy}
+                    title={add}
+                    aria-label={add}
+                    onClick={() => set(blankProduct(k.id))}
+                  >
+                    <Plus size={19} />
+                  </button>
+                </div>
+                <div
+                  id={"items-" + k.id}
+                  className="category-items"
+                  hidden={!open}
+                >
+                  {open &&
+                    (items.length ? (
+                      items.map((item, i) => (
+                        <div
+                          key={item.id}
+                          data-product={item.id}
+                          className="sortable"
+                        >
+                          <MoveHandle
+                            categories={ordered}
+                            products={products}
+                            item={item}
+                            disabled={busy}
+                            move={({ category, before }) => {
+                              if (
+                                category === item.category &&
+                                (before === item.id ||
+                                  before === (items[i + 1]?.id ?? null))
+                              )
+                                return;
+                              void save(
+                                "move",
+                                {
+                                  id: item.id,
+                                  revision: item.revision,
+                                  category,
+                                  before,
+                                },
+                                category === item.category
+                                  ? "Sorrend mentve."
+                                  : "Áthelyezve – " + path(category),
+                                category,
+                              );
+                            }}
+                          />
+                          {productRow(item)}
+                        </div>
+                      ))
+                    ) : (
+                      <p>Még nincs termék közvetlenül ebben a kategóriában.</p>
+                    ))}
+                </div>
+              </div>
+            );
+          })}
         </section>
         {c && (
           <Dialog
@@ -366,6 +534,7 @@ export default function Products({
       </>
     );
   }
+  if (treeView && !product) return <>{treeView}</>;
   if (preview) {
     const sanitized = previewCatalog(catalog);
     const matching = new Set(list.map((p) => p.id));
@@ -395,6 +564,7 @@ export default function Products({
           Adminisztrátori előnézet · Csak a kész termékek jelennek meg,
           partnerárak nélkül.
         </p>
+        <Releases catalog={catalog} refresh={refresh} />
         <div className="toolbar">
           {picker}
           <button
@@ -490,305 +660,318 @@ export default function Products({
     }
     const vlist = p.variants;
     return (
-      <Dialog wide title={p.revision ? p.name : "Új termék"} close={close}>
-        <form
-          className="fields"
-          onSubmit={(e) => {
-            e.preventDefault();
-            try {
-              void save("products", [productInput(p)], "Termék mentve.");
-            } catch (e) {
-              warn((e as Error).message);
-            }
-          }}
-        >
-          <fieldset disabled={busy}>
-            <div className="editor-grid">
-              <div>
-                <label>
-                  Terméknév
-                  <input
-                    required
-                    maxLength={160}
-                    value={p.name}
-                    onChange={(e) => patch({ name: e.target.value })}
-                  />
-                </label>
-                <div className="pair">
+      <>
+        {treeView}
+        <Dialog wide title={p.revision ? p.name : "Új termék"} close={close}>
+          <form
+            className="fields"
+            onSubmit={(e) => {
+              e.preventDefault();
+              try {
+                const validated = productInput(p);
+                void save(
+                  "products",
+                  [validated],
+                  "Termék mentve.",
+                  validated.category,
+                );
+              } catch (e) {
+                warn((e as Error).message);
+              }
+            }}
+          >
+            <fieldset disabled={busy}>
+              <div className="editor-grid">
+                <div>
                   <label>
-                    Kategória
-                    <select
+                    Terméknév
+                    <input
                       required
-                      value={p.category}
-                      onChange={(e) => patch({ category: e.target.value })}
-                    >
-                      <option value="">Válassz…</option>
-                      {options}
-                    </select>
+                      maxLength={160}
+                      value={p.name}
+                      onChange={(e) => patch({ name: e.target.value })}
+                    />
                   </label>
+                  <div className="pair">
+                    <label>
+                      Kategória
+                      <select
+                        required
+                        value={p.category}
+                        onChange={(e) => patch({ category: e.target.value })}
+                      >
+                        <option value="">Válassz…</option>
+                        {options}
+                      </select>
+                    </label>
+                    <label>
+                      Egység
+                      <select
+                        value={p.unit}
+                        onChange={(e) => patch({ unit: e.target.value })}
+                      >
+                        {units.map((u) => (
+                          <option key={u}>{u}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
                   <label>
-                    Egység
-                    <select
-                      value={p.unit}
-                      onChange={(e) => patch({ unit: e.target.value })}
-                    >
-                      {units.map((u) => (
-                        <option key={u}>{u}</option>
-                      ))}
-                    </select>
+                    Leírás
+                    <textarea
+                      rows={4}
+                      maxLength={12000}
+                      value={p.description}
+                      onChange={(e) => patch({ description: e.target.value })}
+                    />
                   </label>
                 </div>
-                <label>
-                  Leírás
-                  <textarea
-                    rows={4}
-                    maxLength={12000}
-                    value={p.description}
-                    onChange={(e) => patch({ description: e.target.value })}
-                  />
-                </label>
+                <Picture
+                  label="Termékfotó"
+                  library={library}
+                  value={p.image}
+                  pick={(m) => patch({ image: m?.url ?? "" })}
+                />
               </div>
-              <Picture
-                label="Termékfotó"
-                library={library}
-                value={p.image}
-                pick={(m) => patch({ image: m?.url ?? "" })}
-              />
-            </div>
-            <h2>Változatok · {vlist.length}</h2>
-            <p>
-              A cikkszám kötelező és egyedi. A nettó partnerár forintban adható
-              meg, egységenként.
-            </p>
-            {vlist.map((v, i) => (
-              <div className="variant" key={i}>
-                {(["sku", "size", "color", "detail"] as const).map((key, j) => (
-                  <label key={key}>
-                    {["Cikkszám", "Méret", "Szín", "Jellemző"][j]}
+              <h2>Változatok · {vlist.length}</h2>
+              <p>
+                A cikkszám kötelező és egyedi. A nettó partnerár forintban
+                adható meg, egységenként.
+              </p>
+              {vlist.map((v, i) => (
+                <div className="variant" key={i}>
+                  {(["sku", "size", "color", "detail"] as const).map(
+                    (key, j) => (
+                      <label key={key}>
+                        {["Cikkszám", "Méret", "Szín", "Jellemző"][j]}
+                        <input
+                          required={j === 0}
+                          maxLength={[64, 120, 100, 240][j]}
+                          value={v[key]}
+                          onChange={(e) =>
+                            patch({
+                              variants: vlist.map((x, k) =>
+                                k === i ? { ...x, [key]: e.target.value } : x,
+                              ),
+                            })
+                          }
+                        />
+                      </label>
+                    ),
+                  )}
+                  <label>
+                    Nettó Ft
                     <input
-                      required={j === 0}
-                      maxLength={[64, 120, 100, 240][j]}
-                      value={v[key]}
+                      type="number"
+                      min={0}
+                      max={999999999}
+                      value={v.price ?? ""}
                       onChange={(e) =>
                         patch({
                           variants: vlist.map((x, k) =>
-                            k === i ? { ...x, [key]: e.target.value } : x,
+                            k === i
+                              ? {
+                                  ...x,
+                                  price:
+                                    e.target.value === ""
+                                      ? null
+                                      : Number(e.target.value),
+                                }
+                              : x,
                           ),
                         })
                       }
                     />
                   </label>
-                ))}
-                <label>
-                  Nettó Ft
-                  <input
-                    type="number"
-                    min={0}
-                    max={999999999}
-                    value={v.price ?? ""}
-                    onChange={(e) =>
+                  <div className="flex">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Változat másolása"
+                      title="Változat másolása"
+                      disabled={vlist.length >= 100}
+                      onClick={() =>
+                        patch({ variants: [...vlist, { ...v, sku: "" }] })
+                      }
+                    >
+                      <Copy size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      aria-label="Változat törlése"
+                      disabled={vlist.length === 1}
+                      onClick={async () => {
+                        if (
+                          !v.sku ||
+                          (await ask(
+                            "Törlöd a változatot?",
+                            v.sku,
+                            "Törlés",
+                            true,
+                          ))
+                        )
+                          patch({ variants: vlist.filter((_, k) => k !== i) });
+                      }}
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <button
+                type="button"
+                disabled={vlist.length >= 100}
+                onClick={() => patch({ variants: [...vlist, blankVariant()] })}
+              >
+                + Változat
+              </button>
+              <h2>Dokumentumok</h2>
+              {p.documents.map((d, i) => (
+                <div className="docrow" key={i}>
+                  {(["name", "url"] as const).map((key) => (
+                    <label key={key}>
+                      {key === "name" ? "Megnevezés" : "HTTPS-hivatkozás"}
+                      <input
+                        type={key === "url" ? "url" : "text"}
+                        required
+                        value={d[key]}
+                        onChange={(e) =>
+                          patch({
+                            documents: p.documents.map((x, k) =>
+                              k === i ? { ...x, [key]: e.target.value } : x,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                  <button
+                    type="button"
+                    aria-label="Dokumentum törlése"
+                    className="icon-btn danger"
+                    onClick={() =>
                       patch({
-                        variants: vlist.map((x, k) =>
-                          k === i
-                            ? {
-                                ...x,
-                                price:
-                                  e.target.value === ""
-                                    ? null
-                                    : Number(e.target.value),
-                              }
-                            : x,
-                        ),
+                        documents: p.documents.filter((_, k) => k !== i),
                       })
                     }
-                  />
-                </label>
-                <div className="flex">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Változat másolása"
-                    title="Változat másolása"
-                    disabled={vlist.length >= 100}
-                    onClick={() =>
-                      patch({ variants: [...vlist, { ...v, sku: "" }] })
-                    }
                   >
-                    <Copy size={17} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    aria-label="Változat törlése"
-                    disabled={vlist.length === 1}
-                    onClick={async () => {
-                      if (
-                        !v.sku ||
-                        (await ask(
-                          "Törlöd a változatot?",
-                          v.sku,
-                          "Törlés",
-                          true,
-                        ))
-                      )
-                        patch({ variants: vlist.filter((_, k) => k !== i) });
-                    }}
-                  >
-                    <Trash2 size={17} />
+                    <Trash2 size={16} />
                   </button>
                 </div>
-              </div>
-            ))}
-            <button
-              type="button"
-              disabled={vlist.length >= 100}
-              onClick={() => patch({ variants: [...vlist, blankVariant()] })}
-            >
-              + Változat
-            </button>
-            <h2>Dokumentumok</h2>
-            {p.documents.map((d, i) => (
-              <div className="docrow" key={i}>
-                {(["name", "url"] as const).map((key) => (
-                  <label key={key}>
-                    {key === "name" ? "Megnevezés" : "HTTPS-hivatkozás"}
-                    <input
-                      type={key === "url" ? "url" : "text"}
-                      required
-                      value={d[key]}
-                      onChange={(e) =>
-                        patch({
-                          documents: p.documents.map((x, k) =>
-                            k === i ? { ...x, [key]: e.target.value } : x,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                ))}
-                <button
-                  type="button"
-                  aria-label="Dokumentum törlése"
-                  className="icon-btn danger"
-                  onClick={() =>
-                    patch({ documents: p.documents.filter((_, k) => k !== i) })
-                  }
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              disabled={p.documents.length >= 12}
-              onClick={() =>
-                patch({ documents: [...p.documents, { name: "", url: "" }] })
-              }
-            >
-              + Dokumentum
-            </button>
-            <div className="toolbar">
-              {!!p.revision && (
-                <>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        show(
-                          await api<Snapshot[]>(
-                            "/api/admin/catalog/history/" + p.id,
-                          ),
-                        );
-                      } catch (e) {
-                        warn((e as Error).message);
-                      }
-                    }}
-                  >
-                    <History size={16} />
-                    Előzmények
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (dirty && !(await discard())) return;
-                      set({
-                        ...p,
-                        id: crypto.randomUUID(),
-                        revision: 0,
-                        state: "draft",
-                        name: p.name + " másolata",
-                        variants: vlist.map((v) => ({ ...v, sku: "" })),
-                      });
-                      mark(true);
-                      warn("");
-                    }}
-                  >
-                    <Copy size={16} />
-                    Új másolat
-                  </button>
-                </>
-              )}
-            </div>
-            <p>
-              A Kész állapothoz kép és leírás kell. A mentés csak a helyi
-              katalógust módosítja.
-            </p>
-            <div className="actions">
-              {errorBox}
-              <select
-                aria-label="Állapot"
-                value={p.state}
-                onChange={(e) =>
-                  patch({ state: e.target.value as Product["state"] })
+              ))}
+              <button
+                type="button"
+                disabled={p.documents.length >= 12}
+                onClick={() =>
+                  patch({ documents: [...p.documents, { name: "", url: "" }] })
                 }
               >
-                {Object.entries(states).map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              {cancel}
-              <button className="primary" disabled={busy}>
-                {busy ? "Mentés…" : "Mentés"}
+                + Dokumentum
               </button>
-            </div>
-          </fieldset>
-        </form>
-        {history && (
-          <Dialog title="Korábbi verziók" close={() => show(undefined)}>
-            {history.map((h) => (
-              <button
-                key={h.revision}
-                className="line"
-                disabled={h.revision >= p.revision}
-                onClick={async () => {
-                  if (
-                    await ask(
-                      "Betöltöd ezt a verziót?",
-                      "A szerkesztő tartalma lecserélődik. A visszaállítást mentéssel véglegesítheted.",
-                      "Betöltés",
-                    )
-                  ) {
-                    patch({
-                      ...h.snapshot,
-                      id: p.id,
-                      revision: p.revision,
-                      state: "draft",
-                    });
-                    show(undefined);
+              <div className="toolbar">
+                {!!p.revision && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          show(
+                            await api<Snapshot[]>(
+                              "/api/admin/catalog/history/" + p.id,
+                            ),
+                          );
+                        } catch (e) {
+                          warn((e as Error).message);
+                        }
+                      }}
+                    >
+                      <History size={16} />
+                      Előzmények
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (dirty && !(await discard())) return;
+                        set({
+                          ...p,
+                          id: crypto.randomUUID(),
+                          revision: 0,
+                          state: "draft",
+                          name: p.name + " másolata",
+                          variants: vlist.map((v) => ({ ...v, sku: "" })),
+                        });
+                        mark(true);
+                        warn("");
+                      }}
+                    >
+                      <Copy size={16} />
+                      Új másolat
+                    </button>
+                  </>
+                )}
+              </div>
+              <p>
+                A Kész állapothoz kép és leírás kell. A mentés csak a fejlesztői
+                katalógust módosítja.
+              </p>
+              <div className="actions">
+                {errorBox}
+                <select
+                  aria-label="Állapot"
+                  value={p.state}
+                  onChange={(e) =>
+                    patch({ state: e.target.value as Product["state"] })
                   }
-                }}
-              >
-                {h.revision}. {h.snapshot.name}
-                <small>
-                  {new Date(h.updated).toLocaleString("hu-HU")} · {h.editor}
-                </small>
-              </button>
-            ))}
-          </Dialog>
-        )}
-      </Dialog>
+                >
+                  {Object.entries(states).map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                {cancel}
+                <button className="primary" disabled={busy}>
+                  {busy ? "Mentés…" : "Mentés"}
+                </button>
+              </div>
+            </fieldset>
+          </form>
+          {history && (
+            <Dialog title="Korábbi verziók" close={() => show(undefined)}>
+              {history.map((h) => (
+                <button
+                  key={h.revision}
+                  className="line"
+                  disabled={h.revision >= p.revision}
+                  onClick={async () => {
+                    if (
+                      await ask(
+                        "Betöltöd ezt a verziót?",
+                        "A szerkesztő tartalma lecserélődik. A visszaállítást mentéssel véglegesítheted.",
+                        "Betöltés",
+                      )
+                    ) {
+                      patch({
+                        ...h.snapshot,
+                        id: p.id,
+                        revision: p.revision,
+                        state: "draft",
+                      });
+                      show(undefined);
+                    }
+                  }}
+                >
+                  {h.revision}. {h.snapshot.name}
+                  <small>
+                    {new Date(h.updated).toLocaleString("hu-HU")} · {h.editor}
+                  </small>
+                </button>
+              ))}
+            </Dialog>
+          )}
+        </Dialog>
+      </>
     );
   }
   return (
@@ -835,22 +1018,7 @@ export default function Products({
       </div>
       {list.length ? (
         <>
-          <section className="panel">
-            {list.map((p) => (
-              <button key={p.id} className="line" onClick={() => set(p)}>
-                <Photo url={p.image} />
-                <span className="grow">
-                  {p.name}
-                  <small>
-                    {path(p.category)} · {p.variants[0].sku} ·{" "}
-                    {p.variants.length} változat
-                  </small>
-                </span>
-                <Badge state={p.state === "draft" ? "product" : p.state} />
-                <ChevronRight size={17} />
-              </button>
-            ))}
-          </section>
+          <section className="panel">{list.map((p) => productRow(p))}</section>
           <div className="toolbar">
             <small>{list.length} találat</small>
             <button onClick={() => download(catalog, list)}>

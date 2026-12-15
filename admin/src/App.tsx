@@ -32,8 +32,8 @@ const Content = lazy(() => import("./Content"));
 const Products = lazy(() => import("./Products"));
 const pages = [
   ["home", "Áttekintés", LayoutDashboard],
-  ["products", "Termékek", PackageOpen],
   ["categories", "Kategóriák", FolderTree],
+  ["products", "Termékek", PackageOpen],
   ["preview", "Katalógusnézet", BookOpen],
   ["references", "Referenciamunkák", Images],
   ["content", "Weboldal tartalma", PanelsTopLeft],
@@ -119,26 +119,35 @@ export function App() {
     setBlocks(value);
     setErrors((prev) => ({ ...prev, blocks: "" }));
   }, []);
-  const refresh = useCallback(async () => {
-    setBusy(true);
-    await Promise.all([
-      refreshCMS().catch((e) => problem("cms", e)),
-      refreshProducts().catch((e) => problem("products", e)),
-      refreshBlocks().catch((e) => problem("blocks", e)),
-    ]);
-    setBusy(false);
-  }, [refreshCMS, refreshProducts, refreshBlocks, problem]);
+  const [cms, setCms] = useState(true);
+  const refresh = useCallback(
+    async (enabled: boolean) => {
+      setBusy(true);
+      await Promise.all([
+        enabled && refreshCMS().catch((e) => problem("cms", e)),
+        refreshProducts().catch((e) => problem("products", e)),
+        enabled && refreshBlocks().catch((e) => problem("blocks", e)),
+      ]);
+      setBusy(false);
+    },
+    [refreshCMS, refreshProducts, refreshBlocks, problem],
+  );
   useEffect(() => {
     void fetch("/api/admin/session")
       .then(async (res) => {
-        const result = (await res.json()) as { email: string; error: string };
+        const result = (await res.json()) as {
+          email: string;
+          error: string;
+          cms: boolean;
+        };
         if (!res.ok) {
           setStatus(result.error ?? "unavailable");
           return;
         }
         setEmail(result.email);
         setStatus("ready");
-        void refresh();
+        setCms(result.cms);
+        void refresh(result.cms);
       })
       .catch(() => setStatus("unavailable"));
   }, [refresh]);
@@ -269,6 +278,7 @@ export function App() {
     );
 
   const library = {
+    unavailable: !cms,
     images: data?.images ?? [],
     onUpload: (img: Media) =>
       setData((prev) =>
@@ -408,11 +418,11 @@ export function App() {
             title="Adatok frissítése"
             aria-label="Adatok frissítése"
             disabled={busy || dirty}
-            onClick={() => void refresh()}
+            onClick={() => void refresh(cms)}
           >
             <RefreshCw size={17} className={busy ? "animate-spin" : ""} />
           </button>
-          <span className="environment" title="DatoCMS 240505 · Helyi D1">
+          <span className="environment" title="DatoCMS 240505 · D1">
             Tesztprojekt
           </span>
         </header>
@@ -426,12 +436,21 @@ export function App() {
                   ? "Katalógus"
                   : "Tartalom"}{" "}
               · {v}{" "}
-              <button onClick={refresh} disabled={dirty || busy}>
+              <button
+                onClick={() => void refresh(cms)}
+                disabled={dirty || busy}
+              >
                 Újra
               </button>
             </Notice>
           ))}
           <Suspense fallback={<p role="status">Betöltés…</p>}>
+            {!cms && (
+              <Notice>
+                A DatoCMS még nincs csatlakoztatva. A kategóriák és a
+                termékpiszkozatok már szerkeszthetők.
+              </Notice>
+            )}
             {page === "home" ? (
               <>
                 <div className="intro">
@@ -439,8 +458,8 @@ export function App() {
                     <p className="eyebrow">Szegedkerítés</p>
                     <h1>Áttekintés</h1>
                     <p>
-                      A változások a tesztprojektben és a helyi katalógusban
-                      maradnak.
+                      A változások a tesztprojektben és a fejlesztői
+                      katalógusban maradnak.
                     </p>
                   </div>
                   <button
@@ -468,7 +487,7 @@ export function App() {
                       <h2>Folyamatban</h2>
                       <FilePenLine size={19} />
                     </div>
-                    {!data || !blocks || !catalog ? (
+                    {(cms && (!data || !blocks)) || !catalog ? (
                       <p className="p-5">
                         A teljes lista az adatok betöltése után jelenik meg.
                       </p>
@@ -595,6 +614,11 @@ export function App() {
                   </div>
                 </div>
               </>
+            ) : !cms &&
+              (page === "content" ||
+                page === "media" ||
+                page === "references") ? (
+              <h1>{title}</h1>
             ) : page === "content" ? (
               content ? (
                 <Content

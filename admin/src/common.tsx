@@ -144,7 +144,11 @@ export function Notice({
     </div>
   );
 }
-export type Library = { images: Media[]; onUpload: (m: Media) => void };
+export type Library = {
+  unavailable?: boolean;
+  images: Media[];
+  onUpload: (m: Media) => void;
+};
 export function MediaBrowser({
   images,
   onUpload,
@@ -378,7 +382,11 @@ export function Picture({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => set(true)}>
+        <button
+          type="button"
+          disabled={library.unavailable}
+          onClick={() => set(true)}
+        >
           <ImagePlus size={16} />
           {value ? "Kép cseréje" : "Kép kiválasztása"}
         </button>

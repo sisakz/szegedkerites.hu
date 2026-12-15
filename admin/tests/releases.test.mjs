@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getPlatformProxy } from "wrangler";
+import { readFileSync } from "node:fs";
+import { catalogStore, Conflict } from "../worker/catalog.ts";
+import { releases } from "../worker/releases.ts";
+import { blankProduct, Invalid } from "../catalog.ts";
+import { catalogDigest, previewCatalog } from "../preview.ts";
+
+test("D1 releases are explicit, price-free, immutable and revision checked", async t => {
+  const proxy = await getPlatformProxy({ persist: false });
+  t.after(() => proxy.dispose());
+  const db = proxy.env.DB;
+  for (const migration of ["0003_catalog", "0004_product_order", "0005_catalog_release"]) {
+    for (const sql of readFileSync("migrations/" + migration + ".sql", "utf8").split(";"))
+      if (sql.trim()) await db.prepare(sql).run();
+  }
+  const store = catalogStore(db);
+  const service = releases(db);
+  const apply = input => service.change(input, "internal@example.invalid");
+  const digest = async () => catalogDigest(previewCatalog(await store.list()));
+  const product = blankProduct("panel");
+  product.name = "Teszt";
+  product.variants[0].sku = "01234";
+  product.variants[0].price = 98123;
+  product.description = "Tesztleírás";
+  product.image = "https://www.datocms-assets.com/240505/test.png";
+  product.state = "ready";
+  const draft = blankProduct("panel");
+  draft.name = "PRIVATE";
+  draft.variants[0].sku = "PRIVATE";
+  await store.save([draft], "tester");
+  await assert.rejects(apply({action:"publish", revision:0, digest:await digest()}), Invalid);
+  await store.save([product], "tester");
+  assert.deepEqual(await service.current(), {revision:0, catalog:null});
+  const first = {action:"publish",revision:0,digest:await digest(),payload:{price:1}};
+  await assert.rejects(apply({...first,digest:"stale"}), Conflict);
+  const concurrent = await Promise.allSettled([apply(first), apply(first)]);
+  assert.equal(concurrent.filter(x => x.status === "fulfilled").length, 1);
+  assert.ok(concurrent.find(x => x.status === "rejected").reason instanceof Conflict);
+  const original = (await service.current()).catalog;
+  assert.equal(original.products.length, 1);
+  assert.equal(original.products[0].variants[0].sku, "01234");
+  assert.doesNotMatch(JSON.stringify(original), /98123|price|PRIVATE|editor|revision|internal@/);
+  await assert.rejects(apply({...first,revision:1}), Invalid);
+  const current = (await store.list()).products.find(p => p.id === product.id);
+  current.name = "Módosított";
+  await store.save([current], "tester");
+  assert.deepEqual((await service.current()).catalog, original);
+  await assert.rejects(apply({...first,revision:1}), Conflict);
+  await apply({...first,revision:1,digest:await digest()});
+  assert.equal((await service.current()).catalog.products[0].name, current.name);
+  await assert.rejects(apply({action:"withdraw",revision:1}), Conflict);
+  await apply({action:"withdraw",revision:2});
+  assert.deepEqual(await service.current(), {revision:3,catalog:null});
+  await assert.rejects(apply({action:"restore",revision:3,source:3}), Invalid);
+  await apply({action:"restore",revision:3,source:1});
+  assert.deepEqual(await service.current(), {revision:4,catalog:original});
+  const history = await service.history();
+  assert.equal(history.length, 4);
+  assert.equal(history[0].source, 1);
+  assert.doesNotMatch(JSON.stringify(history), /payload|internal@/);
+  assert.equal((await store.list()).products.find(p => p.id === product.id).name, current.name);
+});

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { configured, createAuth, type Env } from "./auth.ts";
 import { allowed } from "./access.ts";
@@ -8,15 +9,18 @@ import { parseFields } from "../shared.ts";
 import { blocks, modify } from "./content.ts";
 import { catalogStore, Conflict } from "./catalog.ts";
 import { Invalid } from "../catalog.ts";
+import { releases } from "./releases.ts";
 
 const app = new Hono<{ Bindings: Env; Variables: { editor: string } }>();
-app.onError((err, c) =>
-  err instanceof Invalid || err instanceof Conflict
+app.onError((err, c) => {
+  if (err instanceof HTTPException && err.status === 413)
+    return c.json({ message: "Túl nagy adatmennyiség. Csökkentsd a feltöltés méretét." }, 413);
+  return err instanceof Invalid || err instanceof Conflict
     ? c.json({ message: err.message }, err instanceof Conflict ? 409 : 400)
     : err instanceof CmsError
       ? c.json({ message: err.message }, err.status)
-      : c.json({ error: "unavailable" }, 503),
-);
+      : c.json({ error: "unavailable" }, 503);
+});
 app.use("*", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
   if (!configured(c.env)) return c.json({ error: "configuration" }, 503);
@@ -53,7 +57,23 @@ app.use("/api/admin/*", async (c, next) => {
 });
 
 const path = "/api/admin/references";
-app.get("/api/admin/session", (c) => c.json({ email: c.get("editor") }));
+app.get("/api/admin/session", (c) =>
+  c.json({
+    email: c.get("editor"),
+    cms: Boolean(c.env.DATO_READ_TOKEN && c.env.DATO_WRITE_TOKEN),
+  }),
+);
+app.get("/api/admin/releases", async (c) =>
+  c.json(await releases(c.env.DB).history()),
+);
+app.get("/api/admin/releases/current", async (c) =>
+  c.json(await releases(c.env.DB).current()),
+);
+app.post("/api/admin/releases", bodyLimit({ maxSize: 1024 }), async (c) =>
+  c.json(await releases(c.env.DB).change(
+    await c.req.json().catch(() => null), c.get("editor"),
+  )),
+);
 app.get("/api/admin/catalog", async (c) =>
   c.json(await catalogStore(c.env.DB).list()),
 );
@@ -73,6 +93,12 @@ app.post(
       case "remove":
         await store.removeCategory(value);
         break;
+      case "category-order":
+        await store.reorderCategories(value);
+        break;
+      case "move":
+        await store.move(value, c.get("editor"));
+        break;
       case "products":
         await store.save(value, c.get("editor"));
         break;
@@ -82,6 +108,16 @@ app.post(
     return c.json({ ok: true });
   },
 );
+app.use("/api/admin/*", async (c, next) => {
+  // Reference PUT/DELETE only touch the D1 draft store.
+  if (c.req.method === "PUT" || c.req.method === "DELETE") return next();
+  if (!c.env.DATO_READ_TOKEN || !c.env.DATO_WRITE_TOKEN)
+    return c.json(
+      { message: "A tesztprojekt CMS-kapcsolata még nincs beállítva." },
+      503,
+    );
+  await next();
+});
 app.get("/api/admin/content", async (c) => c.json(await blocks(c.env)));
 app.post(
   "/api/admin/content/:id/:action",

@@ -8,6 +8,7 @@
     "db:local": "wrangler d1 migrations apply DB --local",
     "dev": "pnpm build && wrangler dev --local --ip 127.0.0.1 --port 8787",
     "check:local": "node scripts/check-local.mjs",
+    "check:dev": "node scripts/check-local.mjs --dev",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {

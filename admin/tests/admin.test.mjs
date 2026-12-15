@@ -69,7 +69,7 @@ test("local D1, OAuth redirect, session checks and draft lifecycle", async (t) =
   const proxy = await getPlatformProxy({ persist: false });
   t.after(() => proxy.dispose());
   const DB = proxy.env.DB;
-  for (const migration of ["0000_auth", "0001_drafts"]) {
+  for (const migration of ["0000_auth", "0001_drafts", "0005_catalog_release"]) {
     const sql = readFileSync("migrations/" + migration + ".sql", "utf8");
     for (const stmt of sql
       .replaceAll("--> statement-breakpoint", "")
@@ -139,6 +139,21 @@ test("local D1, OAuth redirect, session checks and draft lifecycle", async (t) =
     body: JSON.stringify({ ...empty, title: "Próba" }),
   };
   const url = path + "/example";
+  const releases = "/api/admin/releases";
+  assert.equal((await req(releases)).status, 401);
+  assert.equal((await req(releases + "/current")).status, 401);
+  const signed = { headers: { cookie } };
+  assert.deepEqual(await (await req(releases, signed)).json(), []);
+  const current = await req(releases + "/current", signed);
+  assert.match(current.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(await current.json(), { revision: 0, catalog: null });
+  const publish = { ...options, method: "POST", body: '{"action":"withdraw","revision":0}' };
+  assert.equal((await req(releases, publish)).status, 400);
+  assert.equal((await req(releases, { ...publish, headers: { cookie } })).status, 403);
+  assert.equal((await req(releases, { ...publish, body: "x".repeat(1025) })).status, 413);
+  assert.equal((await req(releases, publish, { ...env, ADMIN_EMAILS: "other@example.com" })).status, 403);
+  assert.equal((await req(path, { headers: { cookie } })).status, 503);
+  assert.equal((await req("/api/admin/session", { headers: { cookie } })).status, 200);
   assert.equal(
     (await req(url, options, { ...env, ADMIN_EMAILS: "other@example.com" }))
       .status,
