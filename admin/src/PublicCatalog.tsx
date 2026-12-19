@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { Fence, Search, X, FileText, ArrowUpRight } from "lucide-react";
 import { searchKey } from "../catalog";
 import type { previewCatalog, PreviewItem } from "../preview";
@@ -70,7 +69,7 @@ function Catalog({ data }: { data: Data }) {
   </>;
 }
 
-function Page() {
+export default function PublicCatalog() {
   const [data, setData] = useState<Data>();
   const [status, setStatus] = useState("A katalógus betöltése…");
   useEffect(() => {
@@ -87,5 +86,3 @@ function Page() {
     {data ? <Catalog data={data}/> : <p role="status">{status}</p>}
   </main>;
 }
-
-createRoot(document.getElementById("root")!).render(<Page/>);
