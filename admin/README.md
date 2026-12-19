@@ -25,26 +25,17 @@ A helyi cím [http://127.0.0.1:8787](http://127.0.0.1:8787). A dev parancs az in
 
 [Better Auth Google integráció](https://better-auth.com/docs/authentication/google)
 
-## DatoCMS-tesztprojekt
+## Tartalomtárolás
 
-Az admin kizárólag a 240505 projekt main környezetében szerkeszti a Reference modellt. A Worker minden távoli írás és feltöltés előtt lekéri a projekt azonosítóját. Eltéréskor leáll. A módosítás, törlés és publikálás előtt a modell- és rekordverziót is ellenőrzi. Az éles frontend külön konfigurációval működik.
-
-A helyi `.dev.vars` fájlban mindkét token szükséges. A `DATO_READ_TOKEN` a tesztprojekt publikált márkáit és referenciáit éri el a Content Delivery API-n. A `DATO_WRITE_TOKEN` a Content Management API-t használja az aktuális rekordok, a modell, a médiatár és a projektazonosító olvasásához, illetve a referenciák szerkesztéséhez és képek létrehozásához. Kulcscsere után indítsd újra a helyi Workert. A fejlesztői Editor szerepkör szélesebb a szükségesnél.
-
-- A helyi piszkozat mentése D1-be ír. Az elvetése visszaállítja a DatoCMS aktuális nézetét. Új helyi rekord esetén csak a helyi példány szűnik meg.
-- A DatoCMS-be mentés kikapcsolt Draft/Published beállításnál rögtön publikál a tesztprojektben. Bekapcsolt állapotban a mentett változat külön publikálható. A közzétett változat visszavonása is csak ebben a módban elérhető.
-- A feltöltött JPG, PNG vagy WebP kép azonnal bekerül a tesztprojekt médiatárába. A mérethatár 8 MiB. A referencia mentése kapcsolja a képet a rekordhoz. A kép leválasztása vagy a referencia törlése megőrzi a médiafájlt.
-- A tesztprojekt külső szerkesztésekor a korábbi piszkozat elavulhat. Ütközésnél másold ki a változtatásokat, vesd el a helyi piszkozatot, majd az aktuális verziót szerkeszd. A régi, verzióazonosító nélküli piszkozatoknál ugyanez szükséges.
-- A márkalista az első 100 publikált márkát kezeli. A képek és a referenciák lapozottan töltődnek be. A távoli DatoCMS-művelet és a helyi D1-piszkozat törlése két külön lépés. Kapcsolati hiba után ellenőrizd a tényleges állapotot.
-- A publikus katalógus, a partnerazonosítás és az éles telepítés külön feladat. A helyi próba nem igazolja a Cloudflare ingyenes CPU-keretének teljesülését.
+A Cloudflare D1 adatbázis kezeli a referenciákat, márkákat, blokkokat és a közös médiatárat. A Workerhez nem szükséges CMS-kulcs. A migráció és a DEV telepítés leírása a [Cloudflare útmutatóban](../docs/cloudflare-architektura.md) található.
 
 ## Weboldal tartalma
 
-Frissítéskor az admin könyvtárban futtasd a `pnpm install --frozen-lockfile` és a `pnpm db:local` parancsot. A `0002_content.sql` külön táblában tárolja a tartalmi piszkozatokat. A READ szerepkörnek a Static Content modellhez is kell olvasási jogosultság.
+Frissítéskor az admin könyvtárban futtasd a `pnpm install --frozen-lockfile` és a `pnpm db:local` parancsot. A `0002_content.sql` külön táblában tárolja a tartalmi piszkozatokat.
 
 A Weboldal tartalma fülön a meglévő blokkok magyar neve és címe alapján lehet keresni. A belső azonosító nem szerkeszthető, ezt használja a publikus oldal az egyes blokkok kiválasztásához. A szerkesztő a bekezdést, félkövér szöveget, kiemelést és felsorolást kezeli. A blokk előnézete a szerkesztett mezőket mutatja. A publikus oldal egyes szekciói csak a mezők egy részét használják.
 
-A képfeltöltés rögtön létrehoz egy médiatári elemet. A blokkhoz rendeléshez mentés is kell. A helyi piszkozat a tesztprojekt tartalmát érintetlenül hagyja. A Mentés és publikálás a 240505 projektben közzéteszi a változást. A Static Content modell Draft/Published kapcsolója a Reference modelltől független. Csak bekapcsolt állapotban van külön CMS-piszkozat és visszavonás.
+A képfeltöltés rögtön létrehoz egy médiatári elemet. A blokkhoz rendeléshez mentés is kell. A helyi piszkozat a tesztprojekt tartalmát érintetlenül hagyja. A publikálás a mentett példányt azonnal elérhetővé teszi a DEV oldalon. A visszavonás a szerkeszthető példányt megtartja.
 
 ## Admin és helyi katalógus
 
@@ -81,3 +72,7 @@ A két mintasor egy terméket hoz létre két változattal. A név és a kategó
 A `0003_catalog.sql` migráció a helyi D1-ben tárolja a katalógust. A fejlesztői adatbázis a Wrangler helyi állapotának része. A `.wrangler/state` törlésével az adatok elveszhetnek. Valódi üzleti adatbevitel előtt szükséges az elkülönített tárhely, a biztonsági mentés és a visszaállítás kipróbálása. A képek jelenleg a 240505 tesztprojekt címeire mutatnak.
 
 Az admin API bejelentkezett, engedélyezett szerkesztőknek adja vissza a teljes katalógust, az árakkal együtt. A későbbi publikus API-n a szerveren kell elvégezni a mezők kiválasztását. Partnerár csak önálló, jogosultságot ellenőrző végponton kérhető majd. Publikus oldal, partnerregisztráció és dokumentumfájlok tárolása még nincs bekötve. Nagy katalógus előtt mérni kell a teljes lista betöltését és az előzménytábla növekedését.
+
+## Felhasználók
+
+Az adminisztrátor a Beállítások → Felhasználók menüben adhat hozzá ellenőrzött Google-fiókkal használható e-mail-címet. A cím megadása nem küld levelet. A szerkesztő kezelheti és publikálhatja a tartalmat, beleértve a partnerárak szerkesztését és a katalógus megosztását. Az adminisztrátor ezen felül hozzáféréseket kezelhet és képeket migrálhat. Saját hozzáférés nem módosítható. Az ADMIN_EMAILS listában szereplő címek védett adminisztrátorok. Az új hozzáférések az admin_member táblába kerülnek. A visszavonás törli az érintett munkameneteket. Az admin_login táblába a munkamenet létrehozásakor kerül az utolsó belépés időpontja. A 0010 migráció a korábbról megmaradt munkamenetekből tölti fel az első értékeket.

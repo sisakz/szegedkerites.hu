@@ -1,7 +1,5 @@
 import type { Fields, Row } from "../shared.ts";
 
-// Old D1 drafts predate the switch to the cloned CMS. Only reconcile a
-// matching source asset, never replace an arbitrary image by filename.
 export function overlay(
   id: string,
   revision: number,
@@ -18,13 +16,6 @@ export function overlay(
   if (current?.version && !draft.version) {
     row.version = current.version;
     if (draft.brand === current.brand) row.brandId = current.brandId;
-    if (
-      draft.image.replace(
-        "https://www.datocms-assets.com/146857/",
-        "https://www.datocms-assets.com/240505/",
-      ) === current.image
-    )
-      row.image = current.image;
     row.legacyChanges = (
       ["title", "name", "date", "brand", "fenceType", "image"] as const
     )

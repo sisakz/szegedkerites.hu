@@ -1,3 +1,4 @@
+import {adminImage} from "../catalog";
 import { useState } from "react";
 import {
   Badge,
@@ -87,7 +88,7 @@ export default function References({
       setMessage(
         discard
           ? "Piszkozat elvetve."
-          : "Csak a helyi piszkozatot mentettük. A DatoCMS nem változott.",
+          : "Csak a helyi piszkozatot mentettük. A publikált változat nem változott.",
       );
       setQuery("");
       filter("");
@@ -145,7 +146,7 @@ export default function References({
       let saved = await refresh();
       if (result.retained || saved?.revision) {
         setMessage(
-          "A CMS-művelet után helyi piszkozat maradt. Ellenőrizd a változatokat.",
+          "A mentés után helyi piszkozat maradt. Ellenőrizd a változatokat.",
         );
         return;
       }
@@ -160,7 +161,7 @@ export default function References({
           const publication = await request(saved, "publish");
           if (!publication.ok) {
             setMessage(
-              "A DatoCMS mentés sikerült, a publikálás nem. Nyisd meg újra a CMS-piszkozatot.",
+              "A mentés sikerült, a publikálás nem. Nyisd meg újra a szerveroldali piszkozatot.",
             );
             return;
           }
@@ -182,7 +183,7 @@ export default function References({
             : "A publikálás eredményét nem sikerült igazolni. Frissítsd a listát.",
         );
       } else if (action === "save")
-        setMessage("Mentve a DatoCMS-be. A publikálás külön lépés.");
+        setMessage("Piszkozat mentve. A publikálás külön lépés.");
       else if (action === "unpublish")
         setMessage(
           saved?.cmsStatus === "draft"
@@ -194,7 +195,7 @@ export default function References({
           saved ? "A törlést nem sikerült igazolni." : "Referencia törölve.",
         );
     } catch {
-      setMessage("Ellenőrizd a DatoCMS állapotát az újrapróbálás előtt.");
+      setMessage("Ellenőrizd a mentett változatot az újrapróbálás előtt.");
       scrollTo(0, 0);
     } finally {
       setBusy(false);
@@ -256,14 +257,14 @@ export default function References({
             {row.legacyChanges && (
               <p className="note break-words">
                 Korábbi helyi piszkozat. Mentés előtt ellenőrizd az eltéréseket
-                a CMS-hez képest. {row.legacyChanges.join(" · ")}
+                a mentett változathoz képest. {row.legacyChanges.join(" · ")}
               </p>
             )}
             <p>
               A helyi piszkozat csak az adminban látszik.{" "}
               {data.draftMode
-                ? "A DatoCMS-változatot külön publikálhatod."
-                : "A DatoCMS-be mentés azonnal publikál a tesztprojektben."}
+                ? "A mentett változatot külön publikálhatod."
+                : "A mentés azonnal publikál a tesztprojektben."}
             </p>
             <section className="my-6 grid gap-6 rounded-xl bg-white p-6 md:grid-cols-2">
               {(["title", "name", "date"] as const).map((key) => (
@@ -356,13 +357,13 @@ export default function References({
                     row,
                     "save",
                     data.draftMode
-                      ? "Mentés a DatoCMS-be"
+                      ? "Mentés piszkozatként"
                       : "Mentés és azonnali publikálás",
                   );
                 }}
               >
                 {data.draftMode
-                  ? "Mentés a DatoCMS-be"
+                  ? "Mentés piszkozatként"
                   : "Mentés és publikálás"}
               </button>
               {data.draftMode && (!unchanged || row.revision > 0) && (
@@ -458,7 +459,7 @@ export default function References({
                 {item.image ? (
                   <img
                     className="w-20 h-16 object-cover rounded-md"
-                    src={item.image}
+                    src={adminImage(item.image)}
                     alt=""
                   />
                 ) : (

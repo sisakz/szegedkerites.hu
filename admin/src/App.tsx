@@ -1,5 +1,7 @@
+import MediaStorage from "./MediaStorage";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
+  UsersRound,
   Fence,
   LogOut,
   ArrowRight,
@@ -28,6 +30,7 @@ import { searchKey } from "../catalog";
 import { labels, type Block } from "../content";
 import References from "./References";
 import "./style.css";
+const Members = lazy(()=>import("./Members"));
 const Content = lazy(() => import("./Content"));
 const Products = lazy(() => import("./Products"));
 const pages = [
@@ -38,6 +41,7 @@ const pages = [
   ["references", "Referenciamunkák", Images],
   ["content", "Weboldal tartalma", PanelsTopLeft],
   ["media", "Médiatár", GalleryHorizontalEnd],
+  ["users","Felhasználók",UsersRound],
 ] as const;
 type Page = (typeof pages)[number][0];
 type Data = {
@@ -91,6 +95,7 @@ export function App() {
     [message, setMessage] = useState(""),
     [email, setEmail] = useState("");
   const [data, setData] = useState<Data>(),
+    [catalogImages, setCatalogImages] = useState<Media[]>([]),
     [catalog, setCatalog] = useState<Catalog>(),
     [content, setBlocks] = useState<{ rows: Block[]; draftMode: boolean }>();
   const blocks = content?.rows;
@@ -107,7 +112,8 @@ export function App() {
     return value;
   }, []);
   const refreshProducts = useCallback(async () => {
-    const value = await api<Catalog>("/api/admin/catalog");
+    const {images, ...value} = await api<Catalog & {images:Media[]}>("/api/admin/catalog");
+    setCatalogImages(images);
     setCatalog(value);
     setErrors((prev) => ({ ...prev, products: "" }));
     return value;
@@ -119,6 +125,8 @@ export function App() {
     setBlocks(value);
     setErrors((prev) => ({ ...prev, blocks: "" }));
   }, []);
+  const [admin,setAdmin]=useState(false);
+  const visiblePages=pages.filter(([key])=>admin || key!=="users");
   const [cms, setCms] = useState(true);
   const refresh = useCallback(
     async (enabled: boolean) => {
@@ -138,12 +146,14 @@ export function App() {
         const result = (await res.json()) as {
           email: string;
           error: string;
+          role:string;
           cms: boolean;
         };
         if (!res.ok) {
           setStatus(result.error ?? "unavailable");
           return;
         }
+        setAdmin(result.role==="admin");
         setEmail(result.email);
         setStatus("ready");
         setCms(result.cms);
@@ -278,22 +288,14 @@ export function App() {
     );
 
   const library = {
-    unavailable: !cms,
-    images: data?.images ?? [],
-    onUpload: (img: Media) =>
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              images: [img, ...prev.images.filter((i) => i.id !== img.id)],
-            }
-          : prev,
-      ),
+    catalogMedia:true,
+    images:catalogImages,
+    onUpload:(img:Media)=>setCatalogImages(prev=>[img,...prev.filter(i=>i.id!==img.id)]),
   };
   const title = pages.find((p) => p[0] === page)![1];
   const issues = Object.entries(errors).filter(([, v]) => v);
   const results: { name: string; page: Page; id: string; extra?: string }[] = [
-    ...pages.map(([page, name]) => ({ name, page, id: "" })),
+    ...visiblePages.map(([page, name]) => ({ name, page, id: "" })),
     ...(data?.rows ?? []).map((r) => ({
       name: r.title || r.name,
       page: "references" as const,
@@ -338,7 +340,7 @@ export function App() {
     ],
     ["references", "Referencia", data?.rows.length, Images],
     ["content", "Tartalmi blokk", blocks?.length, PanelsTopLeft],
-    ["media", "Kép", data?.images.length, GalleryHorizontalEnd],
+    ["media", "Kép", catalogImages.length, GalleryHorizontalEnd],
   ] as const;
   return (
     <div className="shell">
@@ -361,10 +363,11 @@ export function App() {
           </button>
         </div>
         <nav>
-          {pages.map(([key, label, Icon], index) => (
+          {visiblePages.map(([key, label, Icon], index) => (
             <div key={key}>
               {index === 1 && <p>Termékkatalógus</p>}
               {index === 4 && <p>Weboldal</p>}
+              {key==="users" && <p>Beállítások</p>}
               <button
                 aria-current={key === page ? "page" : undefined}
                 onClick={() => go(key)}
@@ -378,7 +381,7 @@ export function App() {
         <div className="profile">
           <span>{email[0].toUpperCase()}</span>
           <div>
-            <b>Adminisztrátor</b>
+            <b>{admin?"Adminisztrátor":"Szerkesztő"}</b>
             <small title={email}>{email}</small>
           </div>
           <button
@@ -418,11 +421,11 @@ export function App() {
             title="Adatok frissítése"
             aria-label="Adatok frissítése"
             disabled={busy || dirty}
-            onClick={() => void refresh(cms)}
+            onClick={() => page==="users" ? location.reload() : void refresh(cms)}
           >
             <RefreshCw size={17} className={busy ? "animate-spin" : ""} />
           </button>
-          <span className="environment" title="DatoCMS 240505 · D1">
+          <span className="environment" title="Cloudflare D1">
             Tesztprojekt
           </span>
         </header>
@@ -447,11 +450,11 @@ export function App() {
           <Suspense fallback={<p role="status">Betöltés…</p>}>
             {!cms && (
               <Notice>
-                A DatoCMS még nincs csatlakoztatva. A kategóriák és a
+                A tartalomkezelés nem elérhető. A kategóriák és a
                 termékpiszkozatok már szerkeszthetők.
               </Notice>
             )}
-            {page === "home" ? (
+            {page==="users" ? (admin ? <Suspense fallback={<p>Betöltés…</p>}><Members email={email}/></Suspense> : <p>A felhasználókat csak adminisztrátor kezelheti.</p>) : page === "home" ? (
               <>
                 <div className="intro">
                   <div>
@@ -616,7 +619,6 @@ export function App() {
               </>
             ) : !cms &&
               (page === "content" ||
-                page === "media" ||
                 page === "references") ? (
               <h1>{title}</h1>
             ) : page === "content" ? (
@@ -636,6 +638,8 @@ export function App() {
             ) : page === "media" ? (
               <>
                 <h1>Médiatár</h1>
+                {admin && <MediaStorage count={catalogImages.length}/>}
+                <p>A képek csak publikált tartalomban vagy megosztott katalógusban érhetők el nyilvánosan.</p>
                 <MediaBrowser {...library} report={setDirty} />
               </>
             ) : page === "references" ? (

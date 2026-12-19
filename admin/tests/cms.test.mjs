@@ -1,65 +1,56 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { change, upload } from "../worker/cms.ts";
+import {getPlatformProxy} from "wrangler";
+import {readFileSync} from "node:fs";
+import {catalog,change} from "../worker/cms.ts";
+import {blocks,modify} from "../worker/content.ts";
+import {siteImage,siteSnapshot} from "../worker/site.ts";
+import {empty} from "../shared.ts";
 
-const record = { id: "example", version: "one" };
-function mock(t, project, model = "bGKP29G_SHSwol_otkb4mQ") {
-  const calls = [];
-  t.mock.method(globalThis, "fetch", async (input, init) => {
-    const path = new URL(input.url ?? input).pathname;
-    calls.push([init?.method ?? input.method ?? "GET", path]);
-    const data =
-      path === "/site"
-        ? { id: project, type: "site", attributes: {} }
-        : path === "/item-types/reference"
-          ? {
-              id: model,
-              type: "item_type",
-              attributes: { draft_mode_active: true },
-            }
-          : {
-              id: record.id,
-              type: "item",
-              attributes: {},
-              meta: { current_version: "one", status: "published" },
-              relationships: {
-                item_type: { data: { type: "item_type", id: model } },
-              },
-            };
-    return Response.json({ data });
-  });
-  return calls;
-}
-test("wrong project blocks changes and upload before any write", async (t) => {
-  const calls = mock(t, "146857");
-  for (const action of ["save", "delete", "publish", "unpublish"]) {
-    await assert.rejects(change("test", "test", action, record), {
-      status: 403,
-    });
-  }
-  await assert.rejects(
-    upload("test", new File([new Uint8Array([255, 216, 255])], "test.jpg")),
-    { status: 403 },
-  );
-  assert.equal(calls.length, 5);
-  assert.ok(
-    calls.every(([method, path]) => method === "GET" && path === "/site"),
-  );
-});
-test("stale versions cannot delete or publish", async (t) => {
-  const calls = mock(t, "240505");
-  for (const action of ["delete", "publish", "unpublish", "save"]) {
-    await assert.rejects(
-      change("test", "test", action, { ...record, version: "old" }),
-      { status: 409 },
-    );
-  }
-  assert.ok(calls.every(([method]) => method === "GET"));
-});
-test("draft mode invokes the publication endpoints", async (t) => {
-  const calls = mock(t, "240505");
-  for (const action of ["publish", "unpublish"]) {
-    await change("test", "test", action, record);
-    assert.deepEqual(calls.at(-1), ["PUT", "/items/example/" + action]);
-  }
+test("D1 publication, draft isolation, private images and optimistic locking",async t=>{
+  const proxy=await getPlatformProxy({persist:false});
+  t.after(()=>proxy.dispose());
+  const {DB}=proxy.env;
+  for(const name of ["0001_drafts","0002_content","0006_catalog_media","0007_site_snapshot","0008_site","0009_site_position"])
+    for(const stmt of readFileSync("migrations/"+name+".sql","utf8").split(";"))
+      if(stmt.trim()) await DB.prepare(stmt).run();
+  const id="a".repeat(64);
+  await DB.prepare("INSERT INTO catalog_media VALUES(?, 'test','image/png',100,'d1','now','private')").bind(id).run();
+  const get=async()=> (await siteSnapshot({DB})).json();
+  const ref=async()=> (await catalog(DB)).rows[0];
+  const input={...empty,id:crypto.randomUUID(),title:"Makó",revision:0,image:"/api/catalog/images/"+id};
+  await change(DB,"save",input);
+  await assert.rejects(change(DB,"save",input),{status:409});
+  assert.equal(await siteImage(DB,id),false);
+  assert.equal((await get()).references.length,0);
+  const draft=await ref();
+  await change(DB,"publish",draft);
+  assert.equal(await siteImage(DB,id),true);
+  for(const a of ["publish","delete","unpublish","save"])await assert.rejects(change(DB,a,draft),{status:409});
+  await change(DB,"save",{...await ref(),title:"Új"});
+  assert.equal((await ref()).cmsStatus,"updated");
+  assert.equal((await get()).references[0].name,"Makó");
+  await change(DB,"publish",await ref());
+  assert.equal((await get()).references[0].name,"Új");
+  await change(DB,"unpublish",await ref());
+  assert.equal(await siteImage(DB,id),false);
+  await change(DB,"delete",await ref());
+  assert.equal(await ref(),undefined);
+  const block={name:"footer",title:"Első",subtitle:"",caption:"",imageId:id,content:{type:"doc",content:[{type:"paragraph"}]}};
+  await DB.prepare("INSERT INTO site_record(id,kind,version,working,published) VALUES('f','block','v',?,NULL)").bind(JSON.stringify(block)).run();
+  const current=async()=> (await blocks({DB})).rows[0];
+  const act=(action,b)=>modify({DB},"f",action,b,"private");
+  const original=await current();
+  await act("draft",{...original,title:"Piszkozat"});
+  await assert.rejects(act("publish",original),{status:409});
+  assert.equal((await get()).blocks.length,0);
+  await act("publish",await current());
+  assert.equal((await current()).revision,0);
+  assert.equal(await siteImage(DB,id),true);
+  await act("save",{...await current(),title:"Titkos"});
+  assert.equal((await get()).blocks[0].title,"Piszkozat");
+  assert.doesNotMatch(JSON.stringify(await get()),/Titkos|private|version|editor/);
+  await act("unpublish",await current());
+  assert.equal((await get()).blocks.length,0);
+  assert.equal(await siteImage(DB,id),false);
 });

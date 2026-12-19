@@ -12,6 +12,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { uploadImage } from "./upload";
+import { adminImage } from "../catalog";
 import type { Media } from "../shared";
 import { searchKey } from "../catalog";
 import { Input } from "./input";
@@ -121,7 +122,7 @@ export function Badge({ state }: { state: string }) {
     published: "Publikált",
     updated: "Módosított",
     local: "Helyi piszkozat",
-    draft: "CMS-piszkozat",
+    draft: "Szerveroldali piszkozat",
     ready: "Kész",
     archived: "Archivált",
     product: "Piszkozat",
@@ -145,11 +146,13 @@ export function Notice({
   );
 }
 export type Library = {
+  catalogMedia?: boolean;
   unavailable?: boolean;
   images: Media[];
   onUpload: (m: Media) => void;
 };
 export function MediaBrowser({
+  catalogMedia,
   images,
   onUpload,
   onPick,
@@ -209,7 +212,7 @@ export function MediaBrowser({
         if (stop.current) break;
         info(i + 1 + " / " + files.length + " · " + file.name);
         try {
-          const img = await uploadImage(file);
+          const img = await uploadImage(file, catalogMedia);
           onUpload(img);
           if (!active.current) return;
           completed++;
@@ -277,6 +280,7 @@ export function MediaBrowser({
       >
         <Upload size={19} />
         {busy ? "Feltöltés…" : "Kép feltöltése"}{" "}
+        {catalogMedia && <small>Cloudflare · automatikus tömörítés</small>}
         <small>
           Húzd ide vagy tallózz · JPG, PNG, WebP · 8 MB/kép{" "}
           {!onPick && " · max. 12 kép"}
@@ -326,7 +330,7 @@ export function MediaBrowser({
             >
               <img
                 loading="lazy"
-                src={i.url + "?w=360&h=240&fit=crop"}
+                src={adminImage(i.url) + "?w=360&h=240&fit=crop"}
                 alt=""
               />
               <span>{i.name}</span>
@@ -343,12 +347,12 @@ export function MediaBrowser({
         <Dialog title="Kép előnézete" wide close={() => show(undefined)}>
           <img
             className="max-h-[58vh] mx-auto object-contain"
-            src={preview.url}
+            src={adminImage(preview.url)}
             alt={preview.name}
           />
           <div className="toolbar">
             <span className="break-all">{preview.name}</span>
-            <a href={preview.url} target="_blank" rel="noreferrer">
+            <a href={adminImage(preview.url)} target="_blank" rel="noreferrer">
               Eredeti megnyitása <ArrowRight size={16} />
             </a>
           </div>
@@ -374,7 +378,7 @@ export function Picture({
     <div className="picture">
       <strong>{label}</strong>
       {value ? (
-        <img src={value + "?w=760"} alt={label} />
+        <img src={adminImage(value) + "?w=760"} alt={label} />
       ) : (
         <div className="noimage">
           <Image size={34} strokeWidth={1.4} />
@@ -451,7 +455,7 @@ export function StatusFilter({
     >
       <option value="">Minden állapot</option>
       <option value="local">Helyi piszkozat</option>
-      <option value="draft">CMS-piszkozat</option>
+      <option value="draft">Szerveroldali piszkozat</option>
       <option value="updated">Módosított</option>
       <option value="published">Publikált</option>
       {images && <option value="missing">Kép nélkül</option>}

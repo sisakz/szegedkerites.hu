@@ -26,6 +26,8 @@ test("product validation keeps private prices separate from user-facing text", (
   assert.throws(() => productInput(p), /Kész/);
   p.description = "Leírás";
   p.image = "https://www.datocms-assets.com/240505/a.jpg";
+  assert.throws(()=>productInput(p));
+  p.image="/api/catalog/images/"+"a".repeat(64);
   assert.equal(productInput(p).state, "ready");
   assert.throws(
     () => categoryInput({ id: "a", parent: "a", icon: "box", position: 2 }),

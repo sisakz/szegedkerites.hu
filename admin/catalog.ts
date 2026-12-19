@@ -126,11 +126,18 @@ function identity(id: string, revision: number) {
   );
   return { id, revision };
 }
+export const mediaPath = "/api/catalog/images/";
+export const mediaId = (url: string) =>
+  url.match(/^\/api\/catalog\/images\/([a-f0-9]{64})$/)?.[1];
+export function adminImage(url: string) {
+  const id = mediaId(url);
+  return id ? "/api/admin/media/" + id : url;
+}
 function picture(value: string) {
   const url = str(value, 2048, "Kép");
   check(
-    !url || url.startsWith("https://www.datocms-assets.com/240505/"),
-    "A tesztprojekt médiatárából válassz képet.",
+    !url || !!mediaId(url),
+    "A katalógus médiatárából válassz képet.",
   );
   return url;
 }

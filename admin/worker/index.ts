@@ -1,17 +1,21 @@
+import {mediaStatus,migrateMedia} from "./migrate-media.ts";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { bodyLimit } from "hono/body-limit";
 import { configured, createAuth, type Env } from "./auth.ts";
-import { allowed } from "./access.ts";
+import { roleFor, members, manage } from "./members.ts";
 import { drafts } from "./references.ts";
-import { catalog, change, upload, CmsError } from "./cms.ts";
+import { catalog, change, CmsError } from "./cms.ts";
 import { parseFields } from "../shared.ts";
 import { blocks, modify } from "./content.ts";
 import { catalogStore, Conflict } from "./catalog.ts";
 import { Invalid } from "../catalog.ts";
 import { releases } from "./releases.ts";
+import { siteImage, siteSnapshot } from "./site.ts";
+import { listMedia, readMedia, saveMedia } from "./media.ts";
+import { publicImage, publicPayload, sharedRevision, setSharing } from "./public.ts";
 
-const app = new Hono<{ Bindings: Env; Variables: { editor: string } }>();
+const app = new Hono<{ Bindings: Env; Variables: { editor: string; role:"admin"|"editor" } }>();
 app.onError((err, c) => {
   if (err instanceof HTTPException && err.status === 413)
     return c.json({ message: "Túl nagy adatmennyiség. Csökkentsd a feltöltés méretét." }, 413);
@@ -24,6 +28,10 @@ app.onError((err, c) => {
 app.use("*", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
   if (!configured(c.env)) return c.json({ error: "configuration" }, 503);
+  const origin = new URL(c.req.url).origin;
+  // Use a request-local auth configuration. Never trust a forwarded host.
+  if (origin === c.env.PAGES_ORIGIN)
+    c.env = { ...c.env, APP_ORIGIN: origin };
   if (
     new URL(c.req.url).origin !== c.env.APP_ORIGIN ||
     (c.req.method !== "GET" && c.req.header("Origin") !== c.env.APP_ORIGIN)
@@ -32,6 +40,21 @@ app.use("*", async (c, next) => {
   await next();
 });
 
+app.get("/api/site/current", c => siteSnapshot(c.env));
+app.use("/api/catalog/*", async (c, next) => {
+  c.header("Access-Control-Allow-Origin", "*");
+  await next();
+});
+app.get("/api/catalog/current", async c => {
+  const payload = await publicPayload(c.env.DB);
+  if (!payload) return c.json({error:"unpublished"},404);
+  return c.body(payload,200,{"Content-Type":"application/json; charset=utf-8"});
+});
+app.get("/api/catalog/images/:id", async c => {
+  const id = c.req.param("id");
+  if (!await siteImage(c.env.DB,id) && !await publicImage(c.env.DB,id)) return c.notFound();
+  return readMedia(c.env,id);
+});
 app.on(["GET", "POST"], "/api/auth/*", (c) => {
   const endpoint = c.req.method + " " + c.req.path;
   if (
@@ -50,17 +73,39 @@ app.use("/api/admin/*", async (c, next) => {
     headers: c.req.raw.headers,
   });
   if (!session) return c.json({ error: "login" }, 401);
-  if (!allowed(c.env.ADMIN_EMAILS, session.user))
+  const role=await roleFor(c.env,session.user);
+  if (!role)
     return c.json({ error: "denied" }, 403);
   c.set("editor", session.user.email);
+  c.set("role",role);
   await next();
 });
 
+app.get("/api/admin/users",async c=>c.get("role")==="admin" ? c.json(await members(c.env)) : c.json({error:"denied"},403));
+app.post("/api/admin/users",bodyLimit({maxSize:2048}),async c=>c.get("role")==="admin" ? c.json(await manage(c.env,c.get("editor"),await c.req.json().catch(()=>null))) : c.json({error:"denied"},403));
+
 const path = "/api/admin/references";
+app.get("/api/admin/sharing", async c => c.json({revision:await sharedRevision(c.env.DB)}));
+app.post("/api/admin/sharing", bodyLimit({maxSize:1024}), async c =>
+  c.json(await setSharing(c.env.DB,await c.req.json().catch(()=>null),c.get("editor"))));
+app.get("/api/admin/media-storage", async c=>c.json(await mediaStatus(c.env)));
+app.post("/api/admin/media-storage",bodyLimit({maxSize:128}),async c=>{
+  if(c.get("role")!=="admin")return c.json({error:"denied"},403);
+  const body=await c.req.json().catch(()=>null);
+  if(body?.action!=="copy" || !c.env.CATALOG_MEDIA) return c.json({error:"unavailable"},400);
+  return c.json(await migrateMedia(c.env));
+});
+app.get("/api/admin/media/:id", async c => readMedia(c.env,c.req.param("id")));
+app.post("/api/admin/media", bodyLimit({maxSize:1_500_000 + 8192}), async c => {
+  const file = (await c.req.formData().catch(()=>null))?.get("file");
+  if (!(file instanceof File)) return c.json({message:"Hiányzó képfájl."},400);
+  return c.json(await saveMedia(c.env,file,c.get("editor")));
+});
 app.get("/api/admin/session", (c) =>
   c.json({
     email: c.get("editor"),
-    cms: Boolean(c.env.DATO_READ_TOKEN && c.env.DATO_WRITE_TOKEN),
+    role:c.get("role"),
+    cms: true,
   }),
 );
 app.get("/api/admin/releases", async (c) =>
@@ -74,9 +119,10 @@ app.post("/api/admin/releases", bodyLimit({ maxSize: 1024 }), async (c) =>
     await c.req.json().catch(() => null), c.get("editor"),
   )),
 );
-app.get("/api/admin/catalog", async (c) =>
-  c.json(await catalogStore(c.env.DB).list()),
-);
+app.get("/api/admin/catalog", async (c) => {
+  const [catalog,images] = await Promise.all([catalogStore(c.env.DB).list(),listMedia(c.env.DB)]);
+  return c.json({...catalog,images});
+});
 app.get("/api/admin/catalog/history/:id", async (c) =>
   c.json(await catalogStore(c.env.DB).history(c.req.param("id"))),
 );
@@ -108,16 +154,6 @@ app.post(
     return c.json({ ok: true });
   },
 );
-app.use("/api/admin/*", async (c, next) => {
-  // Reference PUT/DELETE only touch the D1 draft store.
-  if (c.req.method === "PUT" || c.req.method === "DELETE") return next();
-  if (!c.env.DATO_READ_TOKEN || !c.env.DATO_WRITE_TOKEN)
-    return c.json(
-      { message: "A tesztprojekt CMS-kapcsolata még nincs beállítva." },
-      503,
-    );
-  await next();
-});
 app.get("/api/admin/content", async (c) => c.json(await blocks(c.env)));
 app.post(
   "/api/admin/content/:id/:action",
@@ -134,7 +170,7 @@ app.post(
     ),
 );
 app.get(path, async (c) => {
-  const data = await catalog(c.env.DATO_WRITE_TOKEN, c.env.DATO_READ_TOKEN);
+  const data = await catalog(c.env.DB);
   return c.json({
     ...data,
     email: c.get("editor"),
@@ -147,7 +183,7 @@ app.post(
   async (c) => {
     const file = (await c.req.formData()).get("file");
     if (!(file instanceof File)) return c.json({ error: "file" }, 400);
-    return c.json(await upload(c.env.DATO_WRITE_TOKEN, file));
+    return c.json(await saveMedia(c.env,file,c.get("editor")));
   },
 );
 app.use(path + "/*", bodyLimit({ maxSize: 16384 }));
@@ -170,8 +206,7 @@ app.post(path + "/:id/:action", async (c) => {
   if ((local?.revision ?? 0) !== row.revision || (local && action !== "save"))
     return c.json({ error: "conflict" }, 409);
   const result = await change(
-    c.env.DATO_WRITE_TOKEN,
-    c.env.DATO_READ_TOKEN,
+    c.env.DB,
     action,
     row,
   );
@@ -179,7 +214,7 @@ app.post(path + "/:id/:action", async (c) => {
     local && !(await drafts(c.env.DB).discard(row.id, row.revision));
   return c.json({
     id: result.id,
-    version: result.meta.current_version,
+    version: result.version,
     retained: !!retained,
   });
 });

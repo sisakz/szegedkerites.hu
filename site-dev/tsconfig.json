@@ -1,0 +1,10 @@
+{
+  "extends":"../tsconfig.app.json",
+  "compilerOptions":{
+    "composite":false,
+    "tsBuildInfoFile":"../node_modules/.tmp/site-dev.tsbuildinfo",
+    "incremental":true,
+    "paths":{"react-datocms":["./RichText.tsx"],"@/hooks/dato":["./content.ts"],"@/*":["../src/*"]}
+  },
+  "include":["./*.tsx","./*.ts","../src/vite-env.d.ts"]
+}

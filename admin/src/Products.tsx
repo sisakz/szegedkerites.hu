@@ -1,5 +1,6 @@
 import MoveHandle from "./MoveHandle";
 import Releases from "./Releases";
+import { adminImage } from "../catalog";
 import { previewCatalog, type PreviewItem } from "../preview";
 import { useState } from "react";
 import {
@@ -90,7 +91,7 @@ type Props = {
 };
 function Photo({ c, url }: { c?: Category; url: string }) {
   const Icon = c ? symbols[c.icon] : Box;
-  return url ? <img loading="lazy" src={url + "?w=600"} alt="" /> : <Icon />;
+  return url ? <img loading="lazy" src={adminImage(url) + "?w=600"} alt="" /> : <Icon />;
 }
 export default function Products({
   catalog,
@@ -625,7 +626,7 @@ export default function Products({
           <Dialog title={detail.name} close={() => view(undefined)}>
             <img
               className="rounded-xl max-h-72 mx-auto"
-              src={detail.image + "?w=820"}
+              src={adminImage(detail.image) + "?w=820"}
               alt={detail.name}
             />
             <p className="whitespace-pre-line my-5">{detail.description}</p>

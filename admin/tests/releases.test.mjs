@@ -24,7 +24,7 @@ test("D1 releases are explicit, price-free, immutable and revision checked", asy
   product.variants[0].sku = "01234";
   product.variants[0].price = 98123;
   product.description = "Tesztleírás";
-  product.image = "https://www.datocms-assets.com/240505/test.png";
+  product.image = "/api/catalog/images/"+"b".repeat(64);
   product.state = "ready";
   const draft = blankProduct("panel");
   draft.name = "PRIVATE";

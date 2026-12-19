@@ -4,6 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.34.10",
   "scripts": {
+    "build:pages": "vite build --outDir .wrangler/dist-pages && node -e \"require('node:fs').copyFileSync('pages/_worker.js','.wrangler/dist-pages/_worker.js')\"",
     "build": "tsc --noEmit && vite build",
     "db:local": "wrangler d1 migrations apply DB --local",
     "dev": "pnpm build && wrangler dev --local --ip 127.0.0.1 --port 8787",
@@ -13,7 +14,6 @@
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.18",
-    "@datocms/cma-client": "^6.11.0",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-bold": "^3.35.2",
     "@tiptap/extension-document": "^3.35.2",
@@ -34,6 +34,7 @@
     "tailwind-merge": "^3.7.0"
   },
   "devDependencies": {
+    "@datocms/cma-client": "^6.11.0",
     "@cloudflare/workers-types": "5.20261210.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/papaparse": "^5.5.3",

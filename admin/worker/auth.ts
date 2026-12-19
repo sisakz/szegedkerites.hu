@@ -2,17 +2,17 @@ import { betterAuth } from "better-auth/minimal";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./auth-schema.ts";
-import { googleAllowed } from "./access.ts";
+import { roleFor } from "./members.ts";
 
 export interface Env {
+  CATALOG_MEDIA?: R2Bucket;
   DB: D1Database;
   APP_ORIGIN: string;
+  PAGES_ORIGIN?: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   BETTER_AUTH_SECRET: string;
   ADMIN_EMAILS: string;
-  DATO_READ_TOKEN: string;
-  DATO_WRITE_TOKEN: string;
 }
 
 export function configured(env: Env) {
@@ -44,15 +44,9 @@ export function createAuth(env: Env) {
       },
     },
     user: {
-      validateUserInfo({ source }) {
-        if (
-          source.method !== "oauth" ||
-          !googleAllowed(
-            env.ADMIN_EMAILS,
-            source.oauth?.providerId,
-            source.oauth?.profile,
-          )
-        ) {
+      async validateUserInfo({ source }) {
+        const profile = source.method==="oauth" && source.oauth?.providerId==="google" ? source.oauth.profile as Record<string,unknown> | undefined : undefined;
+        if(typeof profile?.email!=="string" || !await roleFor(env,{email:profile.email,emailVerified:profile.email_verified===true})) {
           return {
             error: "access_denied",
             errorDescription: "Nincs hozzáférés.",

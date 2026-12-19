@@ -1,3 +1,4 @@
+import {adminImage} from "../catalog";
 import { useState } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import Document from "@tiptap/extension-document";
@@ -193,7 +194,7 @@ function Edit({
         (
           {
             draft: "Helyi piszkozat mentve.",
-            save: "CMS-piszkozat mentve.",
+            save: "Szerveroldali piszkozat mentve.",
             discard: "Helyi piszkozat elvetve.",
             publish: "Publikálva a tesztprojektben.",
             unpublish: "Publikálás visszavonva.",
@@ -238,8 +239,8 @@ function Edit({
       <Badge state={row.revision ? "local" : row.status} />
       <p>
         {mode
-          ? "A CMS-piszkozat külön publikálható."
-          : "A helyi piszkozat csak itt látszik. A DatoCMS-be mentés azonnal publikál a tesztprojektben."}
+          ? "A szerveroldali piszkozat külön publikálható."
+          : "A helyi piszkozat csak itt látszik. A mentés azonnal publikál a tesztprojektben."}
       </p>
       {note && (
         <p role="status" className="note">
@@ -286,7 +287,7 @@ function Edit({
           <figure>
             <img
               className="rounded-lg max-h-60 object-contain"
-              src={image.url}
+              src={adminImage(image.url)}
               alt={row.caption}
             />
             {preview && <figcaption>{row.caption}</figcaption>}
@@ -327,8 +328,8 @@ function Edit({
           Helyi piszkozat mentése
         </button>
         {mode && (
-          <button onClick={() => send("save", "CMS-piszkozat mentése")}>
-            Mentés a DatoCMS-be
+          <button onClick={() => send("save", "Szerveroldali piszkozat mentése")}>
+            Mentés piszkozatként
           </button>
         )}
         {mode && !row.revision && row.status !== "draft" && (

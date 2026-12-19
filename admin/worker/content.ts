@@ -1,194 +1,56 @@
-import { connect, CmsError } from "./cms.ts";
-import { fromDato, toDato, type Block } from "../content.ts";
+import { conflict, invalid, status, type RecordData } from "./cms.ts";
+import { fromDato,toDato,type Block } from "../content.ts";
 import type { Env } from "./auth.ts";
 
-const modelId = "Xa-PgSCKS4K4a_VtTkr4dA";
-function stale(): never {
-  throw new CmsError(
-    409,
-    "Más is módosította a blokkot. Frissítsd az oldalt, mielőtt újra mented.",
-  );
+type Store=Pick<Env,"DB">;
+export async function blocks({DB:db}:Store){
+  const records=await db.prepare(`SELECT r.*,d.content,d.revision FROM site_record r
+    LEFT JOIN content_draft d ON d.id=r.id WHERE kind='block' ORDER BY r.rowid`)
+    .all<RecordData & {content:string|null;revision:number|null}>();
+  return {draftMode:true,rows:records.results.map(r=>({
+    ...JSON.parse(r.working),version:r.version,...JSON.parse(r.content??"{}"),
+    id:r.id,status:status(r),revision:r.revision??0,
+  }))};
 }
-function invalid(): never {
-  throw new CmsError(400, "Érvénytelen tartalom vagy nem támogatott formázás.");
-}
-async function model(env: Env) {
-  const client = await connect(env.DATO_WRITE_TOKEN);
-  const type = await client.itemTypes.find("static_content");
-  if (type.id !== modelId) stale();
-  return { client, draftMode: type.draft_mode_active };
-}
-type Draft = { id: string; content: string; revision: number };
-export async function blocks(env: Env) {
-  const { client, draftMode } = await model(env);
-  const read = await fetch("https://graphql.datocms.com/", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + env.DATO_READ_TOKEN,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ query: "{_allStaticContentsMeta{count}}" }),
-  });
-  // The delivery index can lag behind a successful management API write.
-  const access = (
-    (await read.json()) as {
-      data?: { _allStaticContentsMeta: { count: number } };
-    }
-  ).data?._allStaticContentsMeta;
-  if (!access)
-    throw new CmsError(403, "A Static Content olvasása nem engedélyezett.");
-  const local = (
-    await env.DB.prepare(
-      "SELECT id,content,revision FROM content_draft",
-    ).all<Draft>()
-  ).results;
-  const rows: Block[] = [];
-  for await (const item of client.items.listPagedIterator(
-    { filter: { type: modelId }, version: "current" },
-    { perPage: 100 },
-  )) {
-    const draft = local.find((d) => d.id === item.id);
-    rows.push({
-      title: item.title ?? "",
-      subtitle: item.subtitle ?? "",
-      caption: item.caption ?? "",
-      imageId: (item.image as { upload_id: string } | null)?.upload_id ?? "",
-      content: fromDato(item.content),
-      version: item.meta.current_version,
-      ...(draft ? JSON.parse(draft.content) : {}),
-      id: item.id,
-      name: item.name,
-      status: item.meta.status,
-      revision: draft?.revision ?? 0,
-    });
+
+export async function modify({DB:db}:Store,id:string,action:string,b:Block,editor:string){
+  if(!b || id!==b.id || !/^[\w-]{1,80}$/.test(id) || !Number.isSafeInteger(b.revision) || b.revision<0) invalid();
+  const discard=db.prepare("DELETE FROM content_draft WHERE id=? AND revision=?").bind(id,b.revision);
+  if(action==="discard"){
+    if(!(await discard.run()).meta.changes) conflict();
+    return {ok:true};
   }
-  return { rows, draftMode };
-}
-export async function modify(
-  env: Env,
-  id: string,
-  action: string,
-  b: Block,
-  editor: string,
-) {
-  if (
-    !b ||
-    id !== b.id ||
-    !/^[-\w]{1,80}$/.test(id) ||
-    !Number.isSafeInteger(b.revision) ||
-    b.revision < 0
-  )
-    invalid();
-  const db = env.DB;
-  const discard = async () =>
-    (
-      await db
-        .prepare("DELETE FROM content_draft WHERE id=? AND revision=?")
-        .bind(id, b.revision)
-        .run()
-    ).meta.changes === 1;
-  if (action === "discard") {
-    if (!(await discard())) stale();
-    return { ok: true };
+  const r=await db.prepare("SELECT * FROM site_record WHERE kind='block' AND id=?").bind(id).first<RecordData>();
+  if(!r || r.version!==b.version || status(r)!==b.status) conflict();
+  const where=" WHERE id=? AND version=? AND COALESCE((SELECT revision FROM content_draft WHERE id=site_record.id),0)=?";
+  const version=crypto.randomUUID();
+  if(action==="unpublish" && !b.revision){
+    if(!(await db.prepare("UPDATE site_record SET published=NULL,version=?"+where)
+      .bind(version,id,b.version,0).run()).meta.changes) conflict();
+    return {ok:true};
   }
-  const { client, draftMode } = await model(env);
-  const current = await client.items.find(id, { version: "current" });
-  if (
-    current.item_type.id !== modelId ||
-    current.meta.current_version !== b.version ||
-    current.meta.status !== b.status
-  )
-    stale();
-  const local = await db
-    .prepare("SELECT revision FROM content_draft WHERE id=?")
-    .bind(id)
-    .first<{ revision: number }>();
-  if ((local?.revision ?? 0) !== b.revision) stale();
-  if (action === "unpublish" && draftMode && !local) {
-    await client.items.unpublish(id);
-    return { ok: true };
+  const {title,subtitle,caption,imageId}=b;
+  if(![title,subtitle,caption,imageId].every(v=>typeof v==="string" && v.length<=1000)) invalid();
+  if(imageId && !await db.prepare("SELECT 1 FROM catalog_media WHERE id=?").bind(imageId).first()) invalid();
+  let content;
+  try { content=fromDato(toDato(b.content)); } catch { invalid(); }
+  const fields={title,subtitle,caption,imageId,content};
+  if(action==="draft"){
+    const json=JSON.stringify({...fields,version:b.version});
+    const stmt=b.revision ? db.prepare(`UPDATE content_draft SET content=?,editor=?,revision=revision+1
+      WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM site_record WHERE id=? AND version=?)`)
+      .bind(json,editor,id,b.revision,id,b.version):
+      db.prepare("INSERT OR IGNORE INTO content_draft SELECT id,?,1,? FROM site_record WHERE id=? AND version=?")
+        .bind(json,editor,id,b.version);
+    if(!(await stmt.run()).meta.changes) conflict();
+    return {ok:true};
   }
-  if (!["draft", "save", "publish"].includes(action)) invalid();
-  const { title, subtitle, caption, imageId, content, version } = b;
-  if (
-    ![title, subtitle, caption, imageId].every(
-      (v) => typeof v === "string" && v.length <= 1000,
-    )
-  )
-    invalid();
-  let structured;
-  try {
-    structured = toDato(content);
-  } catch {
-    invalid();
-  }
-  if (action === "draft") {
-    const json = JSON.stringify({
-      title,
-      subtitle,
-      caption,
-      imageId,
-      content,
-      version,
-    });
-    const query = local
-      ? db
-          .prepare(
-            "UPDATE content_draft SET content=?,editor=?,revision=revision+1 WHERE id=? AND revision=?",
-          )
-          .bind(json, editor, id, b.revision)
-      : db
-          .prepare(
-            "INSERT INTO content_draft VALUES(?,?,1,?) ON CONFLICT(id) DO NOTHING",
-          )
-          .bind(id, json, editor);
-    if ((await query.run()).meta.changes !== 1) stale();
-    return { ok: true };
-  }
-  if (action === "save" && !draftMode) stale();
-  const old = current.image as { upload_id: string } | null;
-  if (
-    imageId &&
-    imageId !== old?.upload_id &&
-    (!/^[-\w]+$/.test(imageId) ||
-      !(await client.uploads.find(imageId)).is_image)
-  )
-    invalid();
-  const changed = await client.items.update(id, {
-    title,
-    subtitle,
-    caption,
-    content: structured,
-    ...(imageId === (old?.upload_id ?? "")
-      ? {}
-      : {
-          image: imageId
-            ? {
-                upload_id: imageId,
-                alt: null,
-                title: null,
-                custom_data: {},
-                focal_point: null,
-              }
-            : null,
-        }),
-    meta: { current_version: version },
-  });
-  if (local && !(await discard())) stale();
-  if (
-    action === "publish" &&
-    draftMode &&
-    changed.meta.status !== "published"
-  ) {
-    const saved = await client.items.find(id, { version: "current" });
-    if (saved.meta.current_version !== changed.meta.current_version) stale();
-    await client.items.publish(id);
-  }
-  const result = await client.items.find(id, { version: "current" });
-  if (
-    result.meta.current_version !== changed.meta.current_version ||
-    (action === "publish" && result.meta.status !== "published")
-  )
-    stale();
-  return { ok: true };
+  if(action!=="publish" && action!=="save") invalid();
+  const json=JSON.stringify({name:JSON.parse(r.working).name,...fields});
+  const update=db.prepare("UPDATE site_record SET working=?,version=?"+(action==="publish"?",published=?":"")+where)
+    .bind(json,version,...(action==="publish"?[json]:[]),id,b.version,b.revision);
+  const cleanup=db.prepare(`DELETE FROM content_draft WHERE id=? AND revision=?
+    AND EXISTS(SELECT 1 FROM site_record WHERE id=? AND version=?)`).bind(id,b.revision,id,version);
+  if(!(await db.batch([update,cleanup]))[0].meta.changes) conflict();
+  return {ok:true};
 }

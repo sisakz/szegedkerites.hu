@@ -41,7 +41,7 @@ export function parseFields(input: unknown): Fields | null {
   if (
     !fields.title ||
     (fields.image &&
-      !/^https:\/\/www\.datocms-assets\.com\//.test(fields.image))
+      !/^\/api\/catalog\/images\/[a-f0-9]{64}$/.test(fields.image))
   )
     return null;
   if (

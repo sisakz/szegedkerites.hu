@@ -472,6 +472,10 @@ kbd {
   background: #fff0eb;
 }
 dialog {
+  position: fixed;
+  inset: 0;
+  height: fit-content;
+  overflow: auto;
   margin: auto;
   border: 0;
   border-radius: 18px;
@@ -506,12 +510,35 @@ body:has(dialog[open]) {
   padding: 22px;
   overflow-wrap: anywhere;
 }
-.prompt {
+dialog.prompt {
   max-width: min(92vw, 450px);
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(12px, 4vw, 22px);
+  scroll-padding: 0;
+}
+dialog.prompt[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.prompt > * {
+  flex: none;
+  min-width: 0;
 }
 .prompt p {
-  margin: 12px 0 25px;
+  margin: 0;
   white-space: pre-line;
+}
+.prompt button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-height: 400px) {
+  .prompt p {
+    flex: 0 1 auto;
+    overflow: auto;
+  }
 }
 .drop,
 .noimage {

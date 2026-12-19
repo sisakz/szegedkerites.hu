@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 const remote = process.argv[2] === "--dev";
-const origin = remote
+const pages = process.argv[2] === "--pages";
+const origin = pages ? "https://admin-dev.szegedkerites.hu" : remote
   ? "https://szegedkerites-admin-dev.szegedkerites.workers.dev"
   : "http://127.0.0.1:8787";
-const dist = remote ? ".wrangler/dist-dev" : "dist";
+const dist = pages ? ".wrangler/dist-pages" : remote ? ".wrangler/dist-dev" : "dist";
 async function check(path, type, file) {
   const res = await fetch(origin + path, {
     redirect: "error",
@@ -20,6 +21,7 @@ async function check(path, type, file) {
   console.log("OK", path);
 }
 await check("/", /text\/html/, dist + "/index.html");
+await check("/katalogus/", /text\/html/, dist + "/katalogus/index.html");
 for (const name of await readdir(dist + "/assets")) {
   if (/\.(css|js)$/.test(name))
     await check(
@@ -28,7 +30,7 @@ for (const name of await readdir(dist + "/assets")) {
       dist + "/assets/" + name,
     );
 }
-for (const resource of ["session", "catalog", "references", "content", "releases", "releases/current"]) {
+for (const resource of ["session", "users", "catalog", "references", "content", "releases", "releases/current", "sharing", "media/test", "media-storage"]) {
   const res = await fetch(origin + "/api/admin/" + resource, {
     redirect: "error",
     signal: AbortSignal.timeout(10000),
@@ -37,3 +39,16 @@ for (const resource of ["session", "catalog", "references", "content", "releases
   assert.match(res.headers.get("cache-control") ?? "", /no-store/, resource);
   console.log("401", resource);
 }
+const visible = await fetch(origin + "/api/catalog/current", {
+  redirect: "error", signal: AbortSignal.timeout(10000),
+});
+assert.match(visible.headers.get("cache-control") ?? "", /no-store/);
+if (visible.status === 404) {
+  assert.deepEqual(await visible.json(), {error:"unpublished"});
+} else {
+  assert.equal(visible.status, 200);
+  const data = await visible.json();
+  assert.deepEqual(Object.keys(data).sort(), ["categories","products"]);
+  assert.doesNotMatch(JSON.stringify(data), /"(price|editor|revision|updated|state)"\s*:/);
+}
+console.log(visible.status, "public catalog");

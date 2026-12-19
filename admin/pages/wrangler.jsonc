@@ -1,0 +1,8 @@
+{
+  "name": "szegedkerites-admin-dev",
+  "compatibility_date": "2026-11-01",
+  "pages_build_output_dir": "../.wrangler/dist-pages",
+  "services": [
+    { "binding": "BACKEND", "service": "szegedkerites-admin-dev" }
+  ]
+}
